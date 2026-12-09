@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 
 from agent.runtime.compaction_rules import validate_compaction_removal
 from agent.runtime.contracts import (
+    CONSENT_PROFILE_WORKSPACE_SESSION,
     GOAL_TARGET_AUTHORIZATION_EXPIRY_MINUTES,
     SANDBOX_EXPIRY_MINUTES,
     AbandonUnknownModelOutcome,
@@ -66,6 +67,7 @@ from agent.runtime.contracts import (
     GoalStatus,
     GrantProviderConsent,
     GrantProviderWorkspaceReadConsent,
+    GrantProviderWorkspaceSessionConsent,
     InteractionState,
     InvocationOrigin,
     PauseGoal,
@@ -102,6 +104,7 @@ from agent.runtime.contracts import (
     ToolCall,
     canonical_action_digest,
     canonical_json_digest,
+    non_workspace_source_result_since_latest_user,
     safe_goal_authorization_target,
     source_result_since_latest_user,
 )
@@ -109,6 +112,7 @@ from agent.runtime.provider_consent import (
     mint_provider_consent_grant,
     workspace_consent_profile,
     workspace_read_classes_covered,
+    workspace_session_consent_eligible,
 )
 from agent.runtime.resource_lifecycle import active_task_resources
 
@@ -908,7 +912,12 @@ def accept_goal_proposal(
     active_run 保持不变,由同一 loop 在 CAS 后重建上下文。
     """
     _require_unused_correlation(state, proposal.correlation_id)
-    if source_result_since_latest_user(state):
+    has_disqualifying_source = (
+        non_workspace_source_result_since_latest_user(state)
+        if bootstrap is not None and bootstrap.allow_workspace_discovery
+        else source_result_since_latest_user(state)
+    )
+    if has_disqualifying_source:
         raise ValueError("GoalProposal requires a fresh user action after source retrieval")
     goal = proposal.goal_frame
     if bootstrap is None:
@@ -1910,6 +1919,58 @@ def grant_provider_workspace_read_consent(
     )
 
 
+def grant_provider_workspace_session_consent(
+    state: ConversationState,
+    action: GrantProviderWorkspaceSessionConsent,
+    *,
+    now: str,
+) -> ConversationState:
+    """用户显式选择 w：把当前 v2 request 铸成工作区会话许可。"""
+
+    request = state.provider_disclosure_request
+    active = state.active_run
+    if (
+        not isinstance(request, ProviderDisclosureRequestV2)
+        or request.request_digest != action.request_digest
+        or request.scope_digest != action.scope_digest
+        or not workspace_session_consent_eligible(request)
+        or state.provider_disclosure_receipt is not None
+    ):
+        raise ValueError(
+            "provider workspace-session consent grant does not match the pending request"
+        )
+    goal = state.goal
+    if active is None:
+        if goal is None or goal.status is not GoalStatus.GOAL_READY:
+            raise ValueError(
+                "provider workspace-session consent grant does not match the pending request"
+            )
+        active_run = ActiveRun(run_id=f"resume-{action.action_seq}")
+    elif active.status is ActiveRunStatus.AWAITING_DISCLOSURE:
+        if goal is not None and goal.status is GoalStatus.NEEDS_AUTHORITY:
+            goal = replace(goal, status=GoalStatus.GOAL_READY)
+        active_run = replace(active, status=ActiveRunStatus.RUNNABLE)
+    else:
+        raise ValueError(
+            "provider workspace-session consent grant does not match the pending request"
+        )
+    grant = mint_provider_consent_grant(
+        state=state,
+        request=request,
+        action_seq=action.action_seq,
+        now=now,
+        profile=CONSENT_PROFILE_WORKSPACE_SESSION,
+    )
+    return replace(
+        state,
+        goal=goal,
+        active_run=active_run,
+        provider_consent_grant=grant,
+        provider_disclosure_request=None,
+        provider_disclosure_receipt=None,
+    )
+
+
 def revoke_provider_consent(
     state: ConversationState,
     action: RevokeProviderConsent,
@@ -2391,6 +2452,32 @@ def _action_is_legal(state: ConversationState, action: Action) -> tuple[bool, st
             or request.scope_digest != action.scope_digest
             or request.grant_eligible
             or not workspace_read_classes_covered(request.data_classes, request.sources)
+            or state.provider_disclosure_receipt is not None
+        ):
+            return False, "provider_consent_mismatch"
+        live_match = (
+            active is not None
+            and active.status is ActiveRunStatus.AWAITING_DISCLOSURE
+        )
+        resumable_orphan = (
+            active is None
+            and goal is not None
+            and goal.status is GoalStatus.GOAL_READY
+        )
+        if not (live_match or resumable_orphan):
+            return False, "provider_consent_mismatch"
+        return True, None
+
+    if isinstance(action, GrantProviderWorkspaceSessionConsent):
+        request = state.provider_disclosure_request
+        goal = state.goal
+        if _has_unknown_effect(state):
+            return False, "unknown_effect_recovery_required"
+        if (
+            not isinstance(request, ProviderDisclosureRequestV2)
+            or request.request_digest != action.request_digest
+            or request.scope_digest != action.scope_digest
+            or not workspace_session_consent_eligible(request)
             or state.provider_disclosure_receipt is not None
         ):
             return False, "provider_consent_mismatch"
@@ -2951,6 +3038,12 @@ def _apply_action(
         )
     if isinstance(action, GrantProviderWorkspaceReadConsent):
         return grant_provider_workspace_read_consent(
+            state,
+            action,
+            now=now or datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        )
+    if isinstance(action, GrantProviderWorkspaceSessionConsent):
+        return grant_provider_workspace_session_consent(
             state,
             action,
             now=now or datetime.now(UTC).isoformat().replace("+00:00", "Z"),
@@ -5236,7 +5329,9 @@ def mark_executing(
     ):
         raise ValueError("sandbox executing intent must consume an exact durable lease")
     sandbox_leases = state.sandbox_leases
-    if sandbox_lease_id is not None:
+    if sandbox_lease_id is not None and not sandbox_lease_id.startswith(
+        "sandbox-readonly-auto:"
+    ):
         incremented_sandbox: list[SandboxAuthorityLeaseV1] = []
         consumed_sandbox = False
         for lease in sandbox_leases:

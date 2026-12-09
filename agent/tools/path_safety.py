@@ -31,6 +31,34 @@ PROJECT_PATH_EXCEPTION_ROOTS = frozenset(
     {"config", "workspace", "memory", "skills", "pytest.ini", "claude.md"}
 )
 
+# v2 默认向编码/任务工具开放的普通项目路径（排除承载持久化记忆库的 memory，且若与
+# 实际配置的 private runtime 路径重叠则自动跳过）。
+DEFAULT_ORDINARY_PROJECT_PATHS = (
+    "config",
+    "workspace",
+    "skills",
+    "pytest.ini",
+    "CLAUDE.md",
+)
+
+
+def default_ordinary_project_paths(
+    workspace: Path,
+    private_paths: Iterable[Path | str | None] = (),
+) -> tuple[str, ...]:
+    """计算与当前 private runtime 路径无冲突的默认可见普通项目路径。"""
+
+    resolved_workspace = Path(workspace).resolve(strict=False)
+    admitted: list[str] = []
+    for raw in DEFAULT_ORDINARY_PROJECT_PATHS:
+        normalized = validate_project_paths((raw,))
+        try:
+            reject_project_path_overlap(normalized, private_paths, resolved_workspace)
+        except ValueError:
+            continue
+        admitted.append(raw)
+    return tuple(admitted)
+
 
 def validate_project_paths(project_paths: tuple[str, ...]) -> tuple[tuple[str, ...], ...]:
     """校验 operator 提供的普通保留路径例外，并返回大小写无关的组件。"""
@@ -129,7 +157,7 @@ class TraversalLimits:
     max_total_bytes: int = 2_000_000
     max_single_file_bytes: int = 200_000
     max_depth: int = 12
-    max_matches: int = 16
+    max_matches: int = 64
     max_snippet_chars: int = 600
     deadline_seconds: float = 5.0
 
@@ -729,9 +757,51 @@ class WorkspaceBoundary:
         budget.total_bytes += len(data)
         return data, reason
 
-    def inspect_mutation(self, raw_path: str, *, max_bytes: int) -> tuple[dict, bytes | None]:
+    def inspect_mutation(
+        self,
+        raw_path: str,
+        *,
+        max_bytes: int,
+        create_parents: bool = False,
+    ) -> tuple[dict, bytes | None]:
         parts = self.validate_relative(raw_path)
         target_digest = _sha256("/".join(parts).encode())
+        extra = {"create_parents": True} if create_parents else {}
+        if create_parents:
+            ancestor_fd, depth = self._open_existing_ancestor_parts(parts[:-1])
+            if depth < len(parts) - 1:
+                try:
+                    anc_info = os.fstat(ancestor_fd)
+                    missing_first = parts[depth]
+                    try:
+                        st = os.stat(
+                            missing_first,
+                            dir_fd=ancestor_fd,
+                            follow_symlinks=False,
+                        )
+                    except FileNotFoundError:
+                        st = None
+                    if st is not None:
+                        raise WorkspaceSecurityError(
+                            "parent path component is not a regular directory"
+                        )
+                finally:
+                    os.close(ancestor_fd)
+                return (
+                    {
+                        "target_digest": target_digest,
+                        "precondition_digest": _digest_values(
+                            {
+                                "ancestor_depth": depth,
+                                "ancestor_identity": f"{anc_info.st_dev}:{anc_info.st_ino}",
+                                "target": "missing_with_parents",
+                            }
+                        ),
+                        **extra,
+                    },
+                    None,
+                )
+            os.close(ancestor_fd)
         with self._open_parent(parts) as (parent_fd, name):
             try:
                 fd = self._open_regular(parent_fd, name, mutation=True)
@@ -740,6 +810,7 @@ class WorkspaceBoundary:
                     {
                         "target_digest": target_digest,
                         "precondition_digest": _sha256(b"missing"),
+                        **extra,
                     },
                     None,
                 )
@@ -760,6 +831,7 @@ class WorkspaceBoundary:
             {
                 "target_digest": target_digest,
                 "precondition_digest": _sha256(encoded),
+                **extra,
             },
             data,
         )
@@ -819,9 +891,20 @@ class WorkspaceBoundary:
                 os.close(directory_fd)
             os.fsync(parent_fd)
 
-    def atomic_replace(self, raw_path: str, data: bytes) -> None:
+    def atomic_replace(
+        self,
+        raw_path: str,
+        data: bytes,
+        *,
+        create_parents: bool = False,
+    ) -> None:
         parts = self.validate_relative(raw_path)
-        with self._open_parent(parts) as (parent_fd, name):
+        parent_ctx = (
+            self._ensure_parent(parts)
+            if create_parents
+            else self._open_parent(parts)
+        )
+        with parent_ctx as (parent_fd, name):
             try:
                 existing_fd = self._open_regular(parent_fd, name, mutation=True)
             except FileNotFoundError:
@@ -859,7 +942,40 @@ class WorkspaceBoundary:
         finally:
             os.close(parent_fd)
 
-    def _open_directory_parts(self, parts: tuple[str, ...]) -> int:
+    @contextmanager
+    def _ensure_parent(self, parts: tuple[str, ...]) -> Iterator[tuple[int, str]]:
+        fd = self._open_root_directory()
+        try:
+            for part in parts[:-1]:
+                try:
+                    child = os.open(
+                        part,
+                        os.O_RDONLY | os.O_DIRECTORY | _o_nofollow(),
+                        dir_fd=fd,
+                    )
+                except FileNotFoundError:
+                    os.mkdir(part, 0o700, dir_fd=fd)
+                    child = os.open(
+                        part,
+                        os.O_RDONLY | os.O_DIRECTORY | _o_nofollow(),
+                        dir_fd=fd,
+                    )
+                    os.fchmod(child, 0o700)
+                    os.fsync(child)
+                    os.fsync(fd)
+                except OSError as error:
+                    raise WorkspaceSecurityError("directory traversal was denied") from error
+                info = os.fstat(child)
+                if (info.st_dev, info.st_ino) in self._protected_identities:
+                    os.close(child)
+                    raise WorkspaceSecurityError("protected directory identity is denied")
+                os.close(fd)
+                fd = child
+            yield fd, parts[-1]
+        finally:
+            os.close(fd)
+
+    def _open_root_directory(self) -> int:
         fd = os.open(
             self.root,
             os.O_RDONLY | os.O_DIRECTORY | _o_nofollow(),
@@ -868,6 +984,35 @@ class WorkspaceBoundary:
         if (info.st_dev, info.st_ino) != self._root_identity:
             os.close(fd)
             raise WorkspaceSecurityError("workspace root identity changed")
+        return fd
+
+    def _open_existing_ancestor_parts(self, parts: tuple[str, ...]) -> tuple[int, int]:
+        fd = self._open_root_directory()
+        depth = 0
+        for part in parts:
+            try:
+                child = os.open(
+                    part,
+                    os.O_RDONLY | os.O_DIRECTORY | _o_nofollow(),
+                    dir_fd=fd,
+                )
+            except FileNotFoundError:
+                return fd, depth
+            except OSError as error:
+                os.close(fd)
+                raise WorkspaceSecurityError("directory traversal was denied") from error
+            info = os.fstat(child)
+            if (info.st_dev, info.st_ino) in self._protected_identities:
+                os.close(child)
+                os.close(fd)
+                raise WorkspaceSecurityError("protected directory identity is denied")
+            os.close(fd)
+            fd = child
+            depth += 1
+        return fd, depth
+
+    def _open_directory_parts(self, parts: tuple[str, ...]) -> int:
+        fd = self._open_root_directory()
         for part in parts:
             try:
                 child = os.open(

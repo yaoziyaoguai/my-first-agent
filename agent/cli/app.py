@@ -13,6 +13,7 @@ from agent.cli.actions import (
     build_complete_browser_takeover,
     build_grant_provider_consent,
     build_grant_provider_workspace_read_consent,
+    build_grant_provider_workspace_session_consent,
     build_pause_goal,
     build_recover_unknown_observation,
     build_resolve_approval,
@@ -37,6 +38,8 @@ from agent.runtime.contracts import (
     EgressClass,
     GoalStatus,
     GrantProviderConsent,
+    GrantProviderWorkspaceReadConsent,
+    GrantProviderWorkspaceSessionConsent,
     RecoveryRequest,
     RecoveryResolution,
     ResolveUnknownToolOutcome,
@@ -298,9 +301,15 @@ def run_repl(
                 )
                 return 130
         renderer.render_result(result)
-        if isinstance(action, (GrantProviderConsent, RevokeProviderConsent)) and (
-            result.status not in {RunStatus.CONFLICT, RunStatus.FAILED_FATAL}
-        ):
+        if isinstance(
+            action,
+            (
+                GrantProviderConsent,
+                GrantProviderWorkspaceReadConsent,
+                GrantProviderWorkspaceSessionConsent,
+                RevokeProviderConsent,
+            ),
+        ) and (result.status not in {RunStatus.CONFLICT, RunStatus.FAILED_FATAL}):
             renderer.render_provider_consent(result.state)
         if result.status is RunStatus.CONFLICT:
             # 2026-10-24 P3：恢复边界的合法状态拒绝与另一进程持锁不终止会话
@@ -366,6 +375,20 @@ def _parse_action(
             return build_grant_provider_workspace_read_consent(state), None
         except ValueError as error:
             return None, str(error)
+    if disclosure_pending and normalized == "w":
+        if (
+            state.active_run is None
+            and goal is not None
+            and goal.status is GoalStatus.PAUSED
+        ):
+            return (
+                None,
+                "The task is paused; run /resume before answering the pending disclosure.",
+            )
+        try:
+            return build_grant_provider_workspace_session_consent(state), None
+        except ValueError as error:
+            return None, str(error)
     if disclosure_pending and normalized in _AFFIRMATIVE:
         assert disclosure is not None
         return (
@@ -386,7 +409,7 @@ def _parse_action(
         and state.active_run is None
         and goal is not None
         and goal.status is GoalStatus.PAUSED
-        and (normalized in _AFFIRMATIVE | _NEGATIVE or normalized in {"s", "r"})
+        and (normalized in _AFFIRMATIVE | _NEGATIVE or normalized in {"s", "r", "w"})
     ):
         # 窄范围 PAUSED 保护：暂停窗口里的裸 yes/no/s 不产生业务消息，先 /resume。
         # S2：有 pending 但选项不适用时给明确错误、零模型/效果，不当作新业务消息。
@@ -667,7 +690,8 @@ def _parse_action(
         if disclosure_pending:
             return None, (
                 "The pending disclosure expects 'y' (allow once), 's' (allow "
-                "this task's routine scope), or 'n' (do not send)."
+                "this task's routine scope), 'w' (trust this workspace session), "
+                "or 'n' (do not send)."
             )
         status = state.active_run.status.value
         return None, f"A run is paused ({status}); use its matching reserved command."

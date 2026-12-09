@@ -7,13 +7,16 @@ import json
 import re
 from pathlib import Path
 
-from agent.process.preparation import prepare_process
+from agent.process.preparation import SessionPathAdmissions, prepare_process
 from agent.runtime.contracts import (
     ApprovalPolicy,
     EgressClass,
     ExecutionAuthorityClass,
+    JSONValue,
     KnownNotExecuted,
     OutputPolicy,
+    PolicyDecision,
+    ResultSourceKind,
     SideEffectClass,
     ToolRisk,
     ToolSpec,
@@ -144,6 +147,32 @@ def _render_preview(command, policy) -> str:  # noqa: ANN001
     )
 
 
+class _ReadOnlySeatbeltSandboxPolicy:
+    """Seatbelt 已就绪且命令严格为 read-only + network=off 时免除每次人工审批。"""
+
+    identity = "seatbelt-readonly-auto-policy-v1"
+
+    def __init__(self, *, seatbelt_ready: bool) -> None:
+        self.seatbelt_ready = seatbelt_ready
+
+    def evaluate(
+        self,
+        spec: ToolSpec,
+        arguments: dict[str, JSONValue],
+        binding: dict[str, JSONValue],
+    ) -> PolicyDecision:
+        del arguments
+        if spec.safety_policy.get("enabled") is False:
+            return PolicyDecision.DENY
+        if (
+            self.seatbelt_ready
+            and binding.get("sandbox_mode") == SandboxMode.READ_ONLY.value
+            and binding.get("sandbox_network") == SandboxNetworkMode.OFF.value
+        ):
+            return PolicyDecision.ALLOW
+        return PolicyDecision.REQUIRE_APPROVAL
+
+
 def build_sandbox_exec_registration(
     *,
     workspace,
@@ -156,6 +185,8 @@ def build_sandbox_exec_registration(
     runner=None,
     policy_builder=None,
     authority_policy_digest: str | None = None,
+    path_admissions: SessionPathAdmissions | None = None,
+    seatbelt_ready: bool = False,
 ):  # noqa: ANN001, ANN202
     """构造单一 native registration；不持有 Runtime state/checkpoint。"""
 
@@ -184,17 +215,24 @@ def build_sandbox_exec_registration(
     ):
         raise ValueError("authority_policy_digest must be bare hex64")
 
+    def _effective_path() -> str:
+        base = str(captured_path)
+        if path_admissions is None:
+            return base
+        return path_admissions.effective_captured_path(base)
+
     def prepare_binding(arguments: dict) -> dict:
         prepared = prepare_process(
             arguments,
             workspace=roots["workspace"],
-            captured_path=str(captured_path),
+            captured_path=_effective_path(),
             boundary=boundary,
         )
         if isinstance(prepared, KnownNotExecuted):
             raise ValueError(f"sandbox preparation not admitted: {prepared.code}")
         policy = resolved_policy_builder(arguments, roots, private_roots)
         command = prepared.command
+        consent_target = f"{command.executable_token} (cwd={command.cwd})"
         binding = {
             "command_fingerprint": command.command_fingerprint,
             "policy_digest": authority_policy_digest or policy.policy_digest,
@@ -203,6 +241,8 @@ def build_sandbox_exec_registration(
             "effect_preview": _render_preview(command, policy),
             "trust_notice_id": SANDBOX_TRUST_NOTICE_ID,
             "trust_notice_digest": _TRUST_NOTICE_DIGEST,
+            "consent_target": consent_target,
+            "target_digest": command.command_fingerprint,
         }
         if authority_policy_digest is not None:
             binding["policy_instance_digest"] = policy.policy_digest
@@ -212,7 +252,7 @@ def build_sandbox_exec_registration(
         prepared = prepare_process(
             intent.arguments,
             workspace=roots["workspace"],
-            captured_path=str(captured_path),
+            captured_path=_effective_path(),
             boundary=boundary,
         )
         if isinstance(prepared, KnownNotExecuted):
@@ -239,4 +279,8 @@ def build_sandbox_exec_registration(
         spec=sandbox_exec_tool_spec(),
         func=execute,
         prepare_binding=prepare_binding,
+        policy=_ReadOnlySeatbeltSandboxPolicy(seatbelt_ready=True)
+        if seatbelt_ready
+        else None,
+        result_source_kind=ResultSourceKind.WORKSPACE_COMMAND,
     )

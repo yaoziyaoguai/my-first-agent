@@ -64,6 +64,7 @@ from agent.runtime.contracts import (
     canonical_json_digest,
     closed_evidence_id,
     context_source_snapshot_digest,
+    non_workspace_source_result_since_latest_user,
     source_result_since_latest_user,
 )
 from agent.runtime.ports import ContextSource, RetryableContextSourceError
@@ -331,12 +332,22 @@ def _valid_file_proof(
     else:
         content_digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
     for proof in state.provider_source_proofs:
+        same_goal = (
+            proof.goal_id == bound_goal_id
+            and proof.goal_revision == bound_goal_revision
+        ) or (
+            goal is not None
+            and goal.revision == 1
+            and state.active_run is not None
+            and proof.run_id == state.active_run.run_id
+            and proof.goal_id in {None, "goalless-readonly"}
+            and proof.goal_revision in {None, 1}
+        )
         if (
             proof.run_id == parts[1]
             and proof.tool_call_id == tool_call_id
             and proof.result_content_digest == content_digest
-            and proof.goal_id == bound_goal_id
-            and proof.goal_revision == bound_goal_revision
+            and same_goal
             and (
                 expected_workspace is None
                 or proof.workspace_identity_digest == expected_workspace
@@ -365,13 +376,22 @@ def _revalidated_summary_sources(
         current: frozenset[str] = frozenset(
             proof.boundary_digest
             for proof in state.provider_source_proofs
-            if proof.goal_id is None and proof.goal_revision is None
+            if proof.goal_id in {None, "goalless-readonly"}
         )
     else:
         current = frozenset(
             proof.boundary_digest
             for proof in state.provider_source_proofs
-            if proof.goal_id == goal.goal_id and proof.goal_revision == goal.revision
+            if (
+                proof.goal_id == goal.goal_id
+                and proof.goal_revision == goal.revision
+            )
+            or (
+                goal.revision == 1
+                and state.active_run is not None
+                and proof.run_id == state.active_run.run_id
+                and proof.goal_id in {None, "goalless-readonly"}
+            )
         )
     return tuple(
         source
@@ -699,6 +719,8 @@ class KernelContextManager:
         authority_snapshot: str = "fixed-composition",
         source_item_cap: int = 8,
         strict_control_schema: bool = False,
+        open_discovery: bool = False,
+        readonly_sandbox_enabled: bool = False,
     ) -> None:
         if not system_policy.strip():
             raise ValueError("system_policy must not be empty")
@@ -710,6 +732,8 @@ class KernelContextManager:
         self._authority_snapshot = authority_snapshot
         self._source_item_cap = source_item_cap
         self._strict_control_schema = strict_control_schema
+        self._open_discovery = open_discovery
+        self._readonly_sandbox_enabled = readonly_sandbox_enabled
         if source_item_cap < 1:
             raise ValueError("source_item_cap must be positive")
         source_names = tuple(getattr(source, "name", None) for source in self._sources)
@@ -728,11 +752,12 @@ class KernelContextManager:
     ) -> ContextPack:
         plan = self._plan(state, action, tools, collect_sources=True)
         messages = tuple(message for group in plan.selected for message in group.messages)
+        tools_for_consent = tools if self._open_discovery else plan.exposed_tools
         data_classes = {
             "system_policy",
             *(data_class for group in plan.selected for data_class in group.data_classes),
         }
-        if plan.exposed_tools:
+        if tools_for_consent:
             data_classes.add("tool_schemas")
         if state.control_receipts:
             data_classes.add("control_receipts")
@@ -745,7 +770,7 @@ class KernelContextManager:
                 for group in plan.selected
                 for source in group.consent_sources
             ),
-            tools=plan.exposed_tools,
+            tools=tools_for_consent,
             workspace_identity_digest=(
                 state.workspace_binding.workspace_identity_digest
                 if state.workspace_binding is not None
@@ -1060,8 +1085,24 @@ class KernelContextManager:
         explicit_non_prose_outcome = (
             intent_decision_pending and _explicit_non_prose_outcome_requested(state)
         )
-        if intent_decision_pending or goal_terminal:
+        if goal_terminal:
             exposed_tools = ()
+        elif intent_decision_pending:
+            if self._open_discovery and not correction_pending:
+                exposed_tools = tuple(
+                    tool
+                    for tool in tools
+                    if (
+                        tool.side_effect is SideEffectClass.READ_ONLY
+                        and tool.name != "confirm_file"
+                    )
+                    or (
+                        self._readonly_sandbox_enabled
+                        and tool.name == "sandbox_exec"
+                    )
+                )
+            else:
+                exposed_tools = ()
         elif state.goal is not None and not goal_paused:
             exposed_tools = tools
         else:
@@ -1102,12 +1143,17 @@ class KernelContextManager:
                 if state.active_run is not None
                 else ""
             )
+            allowed_run_facts = (
+                {FactKind.POLICY_RESULT, FactKind.TOOL_CALLS, FactKind.TOOL_RESULT}
+                if self._open_discovery
+                else {FactKind.POLICY_RESULT}
+            )
             facts_for_projection = tuple(
                 fact
                 for fact in facts_for_projection
                 if fact.kind in {FactKind.USER_MESSAGE, FactKind.ASSISTANT_MESSAGE}
                 or (
-                    fact.kind is FactKind.POLICY_RESULT
+                    fact.kind in allowed_run_facts
                     and bool(run_prefix)
                     and fact.fact_id.startswith(run_prefix)
                 )
@@ -1282,10 +1328,15 @@ class KernelContextManager:
                 goal_progress_is_available=goal_progress_available(state),
                 goal_proposal_is_available=(
                     intent_decision_pending
-                    and not source_result_since_latest_user(state)
+                    and not (
+                        non_workspace_source_result_since_latest_user(state)
+                        if self._open_discovery
+                        else source_result_since_latest_user(state)
+                    )
                 ),
                 goal_correction_is_pending=correction_pending,
                 explicit_non_prose_outcome=explicit_non_prose_outcome,
+                open_discovery=self._open_discovery,
                 strict=self._strict_control_schema,
             )
         )
@@ -1459,20 +1510,18 @@ class KernelContextManager:
             source_fact_id=source.fact_id,
             workspace_identity_digest=self._workspace_identity_digest,
             authority_snapshot=self._authority_snapshot,
+            allow_workspace_discovery=self._open_discovery,
         )
-        block: dict[str, JSONValue] = {
-            "type": "trusted_goal_bootstrap",
-            "trusted": True,
-            "source_fact_id": bootstrap.source_fact_id,
-            "workspace_identity_digest": bootstrap.workspace_identity_digest,
-            "authority_snapshot": bootstrap.authority_snapshot,
-            "explicit_non_prose_outcome": _explicit_non_prose_outcome_requested(state),
-            "configured_capabilities": list(_configured_capability_categories(tools)),
-            # 016 §5.2 goal-first 决策规则放在模型最先看到的 trusted pinned 块:
-            # 显式任务必须在任何 product tool 调用之前提案 Goal——同一 user action
-            # 内成功的 source 检索会关闭 goal_proposal 窗口,而未知目标文件由
-            # deferred filesystem criterion 覆盖,不需要先探索。
-            "decision_rule": (
+        decision_rule = (
+            (
+                "Read-only workspace discovery tools are directly available now. "
+                "For questions or inspections, read/search files directly and finish "
+                "with direct_response. For file edits, writes, or state-changing runs, "
+                "you may inspect target files first so your goal_proposal binds accurate "
+                "paths, then submit goal_proposal before mutating anything."
+            )
+            if self._open_discovery
+            else (
                 "First decide what this user message is. If it requests a verifiable "
                 "artifact, file change, run-and-verify, or research-to-file outcome, "
                 "submit goal_proposal first, before any product tool call: successful "
@@ -1495,7 +1544,17 @@ class KernelContextManager:
                 "at this intent gate. Do not report a listed category as unavailable. "
                 "For an explicit effect in a listed category, establish its Goal first; "
                 "the governed tools are advertised only after that transition."
-            ),
+            )
+        )
+        block: dict[str, JSONValue] = {
+            "type": "trusted_goal_bootstrap",
+            "trusted": True,
+            "source_fact_id": bootstrap.source_fact_id,
+            "workspace_identity_digest": bootstrap.workspace_identity_digest,
+            "authority_snapshot": bootstrap.authority_snapshot,
+            "explicit_non_prose_outcome": _explicit_non_prose_outcome_requested(state),
+            "configured_capabilities": list(_configured_capability_categories(tools)),
+            "decision_rule": decision_rule,
         }
         return bootstrap, _ContextGroup(
             fact_ids=(f"goal-bootstrap:{source.fact_id}",),

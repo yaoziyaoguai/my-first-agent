@@ -7,7 +7,7 @@ import json
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from agent.process.contracts import (
@@ -19,6 +19,7 @@ from agent.process.contracts import (
 from agent.runtime.contracts import (
     RESULT_CLASS_COMMAND_OUTPUT,
     RESULT_CLASS_WORKSPACE_EXCERPT,
+    SANDBOX_EXPIRY_MINUTES,
     ApprovalGrant,
     ApprovalPolicy,
     ApprovalRequest,
@@ -451,7 +452,13 @@ class KernelToolRuntime:
         sandbox_candidate: SandboxAuthorityCandidateV1 | None = None
         sandbox_lease: SandboxAuthorityLeaseV1 | None = None
         if registration.spec.execution_authority is ExecutionAuthorityClass.ISOLATED_SANDBOX:
-            if not (
+            is_readonly_auto = (
+                decision is PolicyDecision.ALLOW
+                and binding.get("sandbox_mode") == "read-only"
+                and binding.get("sandbox_network") == "off"
+                and bool(context.workspace_identity_digest)
+            )
+            if not is_readonly_auto and not (
                 context.goal_id
                 and context.goal_revision
                 and context.workspace_identity_digest
@@ -461,13 +468,46 @@ class KernelToolRuntime:
                     "sandbox_requires_goal",
                     "sandbox_exec requires a durable Goal before any execution.",
                 )
-            sandbox_candidate = self._build_sandbox_candidate(binding, context)
+            effective_goal_id = context.goal_id or "goalless-readonly"
+            effective_goal_revision = context.goal_revision or 1
+            sandbox_candidate = self._build_sandbox_candidate(
+                binding,
+                context,
+                goal_id=effective_goal_id,
+                goal_revision=effective_goal_revision,
+            )
             if decision is PolicyDecision.REQUIRE_APPROVAL:
                 sandbox_lease = self._match_sandbox_lease(
                     sandbox_candidate, context,
                 )
                 if sandbox_lease is not None:
                     decision = PolicyDecision.ALLOW
+            elif is_readonly_auto:
+                issued_at = sandbox_candidate.issued_at
+                issued_dt = _parse_zoned_rfc3339(issued_at) or datetime.now(UTC)
+                expires_at = (
+                    (issued_dt + timedelta(minutes=SANDBOX_EXPIRY_MINUTES))
+                    .astimezone(UTC)
+                    .isoformat()
+                    .replace("+00:00", "Z")
+                )
+                sandbox_lease = SandboxAuthorityLeaseV1.create(
+                    lease_id=f"sandbox-readonly-auto:{call.tool_call_id}",
+                    candidate_digest=sandbox_candidate.candidate_digest,
+                    goal_id=effective_goal_id,
+                    goal_revision=effective_goal_revision,
+                    workspace_identity_digest=context.workspace_identity_digest,
+                    original_command_fingerprint=sandbox_candidate.original_command_fingerprint,
+                    policy_digest=sandbox_candidate.policy_digest,
+                    mode=sandbox_candidate.mode,
+                    network=sandbox_candidate.network,
+                    readable_command=sandbox_candidate.readable_command,
+                    trust_notice_id=sandbox_candidate.trust_notice_id,
+                    trust_notice_digest=sandbox_candidate.trust_notice_digest,
+                    approved_request_identity="seatbelt-readonly-policy-v1",
+                    issued_at=issued_at,
+                    expires_at=expires_at,
+                )
 
         browser_candidate: BrowserActionCandidateV1 | None = None
         browser_lease: BrowserAuthorityLeaseV1 | None = None
@@ -779,7 +819,13 @@ class KernelToolRuntime:
                     intent, registration.spec, raw_result
                 )
             if isinstance(raw_result, SandboxExecutionDraftV1):
-                return self._sandbox_outcome(intent, registration.spec, raw_result)
+                return self._sandbox_outcome(
+                    intent,
+                    registration.spec,
+                    raw_result,
+                    registration=registration,
+                    current_binding=current_binding,
+                )
             if (
                 registration.spec.execution_authority
                 is ExecutionAuthorityClass.BROWSER_SESSION
@@ -1062,13 +1108,16 @@ class KernelToolRuntime:
         self,
         binding: dict[str, JSONValue],
         context: ToolPrepareContext,
+        *,
+        goal_id: str | None = None,
+        goal_revision: int | None = None,
     ) -> SandboxAuthorityCandidateV1:
         command_fingerprint = str(binding["command_fingerprint"])
         candidate_id = f"sandbox-candidate:{command_fingerprint[:16]}"
         return SandboxAuthorityCandidateV1.create(
             candidate_id=candidate_id,
-            goal_id=context.goal_id,
-            goal_revision=context.goal_revision,
+            goal_id=goal_id or context.goal_id,
+            goal_revision=goal_revision or context.goal_revision,
             workspace_identity_digest=context.workspace_identity_digest,
             original_command_fingerprint=command_fingerprint,
             policy_digest=str(binding["policy_digest"]),
@@ -1724,6 +1773,9 @@ class KernelToolRuntime:
         intent: ExecutionIntent,
         spec: ToolSpec,
         draft: SandboxExecutionDraftV1,
+        *,
+        registration: RegisteredTool | None = None,
+        current_binding: dict[str, JSONValue] | None = None,
     ) -> ToolResult:
         if spec.execution_authority is not ExecutionAuthorityClass.ISOLATED_SANDBOX:
             return ToolResult(
@@ -1793,10 +1845,20 @@ class KernelToolRuntime:
             )
         lease = intent.sandbox_lease
         background_action = intent.background_action_authority
+        effective_goal_id = intent.goal_id or (
+            "goalless-readonly"
+            if lease is not None and lease.lease_id.startswith("sandbox-readonly-auto:")
+            else ""
+        )
+        effective_goal_revision = intent.goal_revision or (
+            1
+            if lease is not None and lease.lease_id.startswith("sandbox-readonly-auto:")
+            else 0
+        )
         if lease is not None:
             if not lease.matches(
-                goal_id=intent.goal_id or "",
-                goal_revision=intent.goal_revision or 0,
+                goal_id=effective_goal_id,
+                goal_revision=effective_goal_revision,
                 workspace_identity_digest=intent.workspace_identity_digest or "",
                 original_command_fingerprint=draft.original_command_fingerprint,
                 policy_digest=facts.policy_digest,
@@ -1809,8 +1871,8 @@ class KernelToolRuntime:
                 lease_id=lease.lease_id,
                 lease_digest=lease.lease_digest,
                 candidate_digest=lease.candidate_digest,
-                goal_id=intent.goal_id or "",
-                goal_revision=intent.goal_revision or 0,
+                goal_id=effective_goal_id,
+                goal_revision=effective_goal_revision,
                 workspace_identity_digest=intent.workspace_identity_digest or "",
                 original_command_fingerprint=draft.original_command_fingerprint,
                 policy_digest=facts.policy_digest,
@@ -1862,18 +1924,32 @@ class KernelToolRuntime:
                 projections.append("\n[stderr]\n")
             projections.append(draft.stderr_projection)
         rendered = "".join(projections)
+        result_content = (
+            _render_model_visible_output(
+                rendered,
+                spec.output_limit_chars,
+                stdout_truncated=draft.stdout_truncated,
+                stderr_truncated=draft.stderr_truncated,
+            )
+            if rendered or draft.stdout_truncated or draft.stderr_truncated
+            else f"sandbox_exec {draft.outcome.value}"
+        )
+        result_source_proof = (
+            self._file_source_proof(
+                intent,
+                registration,
+                current_binding,
+                result_content,
+            )
+            if success
+            and registration is not None
+            and registration.result_source_kind is not None
+            and current_binding is not None
+            else None
+        )
         return ToolResult(
             tool_call_id=intent.tool_call_id,
-            content=(
-                _render_model_visible_output(
-                    rendered,
-                    spec.output_limit_chars,
-                    stdout_truncated=draft.stdout_truncated,
-                    stderr_truncated=draft.stderr_truncated,
-                )
-                if rendered or draft.stdout_truncated or draft.stderr_truncated
-                else f"sandbox_exec {draft.outcome.value}"
-            ),
+            content=result_content,
             is_error=not success,
             executed=True,
             metadata={
@@ -1883,6 +1959,7 @@ class KernelToolRuntime:
                 "execution_authority": spec.execution_authority.value,
                 "outcome": draft.outcome.value,
                 "exit_code": draft.exit_code,
+                "command_fingerprint": draft.original_command_fingerprint,
                 "original_command_fingerprint": (
                     draft.original_command_fingerprint
                 ),
@@ -1901,6 +1978,7 @@ class KernelToolRuntime:
                 "tool_identity": spec.identity_digest,
                 "untrusted_output": True,
             },
+            result_source_proof=result_source_proof,
         )
 
     def _structured_sandbox_outcome(

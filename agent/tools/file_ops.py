@@ -41,7 +41,7 @@ from agent.tools.write import prepare_write_binding, write_file
 DEFAULT_FILE_LIMIT_BYTES = 200_000
 DEFAULT_LIST_LIMIT = 500
 DEFAULT_SCAN_LIMIT = 5_000
-DEFAULT_SEARCH_MATCH_LIMIT = 16
+DEFAULT_SEARCH_MATCH_LIMIT = 64
 DEFAULT_SEARCH_BYTES = 2_000_000
 DEFAULT_OPENED_FILE_LIMIT = 200
 DEFAULT_SEARCH_DEPTH = 12
@@ -268,6 +268,7 @@ def build_file_tool_registrations(
                 boundary,
                 path=intent.arguments["path"],
                 content=intent.arguments["content"],
+                create_parents=_parse_create_parents(intent.arguments),
             ),
             prepare_binding=safe_binding(
                 lambda arguments: file_effect_binding(
@@ -277,6 +278,7 @@ def build_file_tool_registrations(
                         path=values["path"],
                         content=values["content"],
                         max_bytes=max_file_bytes,
+                        create_parents=_parse_create_parents(values),
                     ),
                 ),
                 explain_missing_parent=True,
@@ -289,8 +291,9 @@ def build_file_tool_registrations(
             lambda intent: edit_file(
                 boundary,
                 path=intent.arguments["path"],
-                old_text=intent.arguments["old_text"],
-                new_text=intent.arguments["new_text"],
+                old_text=intent.arguments.get("old_text"),
+                new_text=intent.arguments.get("new_text"),
+                edits=intent.arguments.get("edits"),
                 max_bytes=max_file_bytes,
             ),
             prepare_binding=safe_binding(
@@ -299,8 +302,9 @@ def build_file_tool_registrations(
                     lambda values: _prepare_edit_binding(
                         boundary,
                         path=values["path"],
-                        old_text=values["old_text"],
-                        new_text=values["new_text"],
+                        old_text=values.get("old_text"),
+                        new_text=values.get("new_text"),
+                        edits=values.get("edits"),
                         max_bytes=max_file_bytes,
                     ),
                 )
@@ -422,12 +426,20 @@ def _inspect_chunk(
     }
 
 
+def _parse_create_parents(arguments: dict) -> bool:
+    raw = arguments.get("create_parents", False)
+    if not isinstance(raw, bool):
+        raise ValueError("create_parents must be a boolean")
+    return raw
+
+
 def _prepare_edit_binding(
     boundary: WorkspaceBoundary,
     *,
     path: str,
-    old_text: str,
-    new_text: str,
+    old_text: str | None = None,
+    new_text: str | None = None,
+    edits: list[dict[str, str]] | None = None,
     max_bytes: int,
 ) -> dict:
     # Citation sidecar 的 provenance criterion 绑定完整 canonical manifest；局部编辑
@@ -439,6 +451,7 @@ def _prepare_edit_binding(
         path=path,
         old_text=old_text,
         new_text=new_text,
+        edits=edits,
         max_bytes=max_bytes,
     )
 
@@ -673,7 +686,10 @@ def _write_spec() -> ToolSpec:
         execution_authority=ExecutionAuthorityClass.IN_PROCESS,
         name="write_file",
         version="1",
-        description="Atomically create or replace one bounded workspace file.",
+        description=(
+            "Atomically create or replace one bounded workspace file. "
+            "Set create_parents=true to create missing workspace-relative parent directories."
+        ),
         input_schema=_schema(
             {
                 "path": {"type": "string"},
@@ -684,6 +700,13 @@ def _write_spec() -> ToolSpec:
                         "build_citation_manifest ToolResult text: no code fence, outer "
                         "quotes, prefix, or suffix. A single transport-added final newline "
                         "is accepted and removed before approval."
+                    ),
+                },
+                "create_parents": {
+                    "type": "boolean",
+                    "description": (
+                        "Optional. When true, missing workspace-relative parent directories "
+                        "are created with 0700 permissions as part of the atomic write."
                     ),
                 },
             },
@@ -727,17 +750,31 @@ def _edit_spec() -> ToolSpec:
         name="edit_file",
         version="1",
         description=(
-            "Atomically replace one unique text occurrence in a workspace file. "
-            "Citation sidecars ending in .citations.json require a complete write_file "
-            "replacement."
+            "Atomically replace unique text occurrence(s) in a workspace file. "
+            "Pass either old_text + new_text for a single replacement, or edits "
+            "([{\"old_text\": ..., \"new_text\": ...}, ...]) for non-overlapping "
+            "multi-hunk atomic replacement. Citation sidecars ending in .citations.json "
+            "require a complete write_file replacement."
         ),
         input_schema=_schema(
             {
                 "path": {"type": "string"},
                 "old_text": {"type": "string"},
                 "new_text": {"type": "string"},
+                "edits": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "old_text": {"type": "string"},
+                            "new_text": {"type": "string"},
+                        },
+                        "required": ["old_text", "new_text"],
+                        "additionalProperties": False,
+                    },
+                },
             },
-            ["path", "old_text", "new_text"],
+            ["path"],
         ),
         risk=ToolRisk.HIGH,
         side_effect=SideEffectClass.WRITE,

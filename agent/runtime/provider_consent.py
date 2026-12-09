@@ -15,11 +15,14 @@ from agent.runtime.contracts import (
     CONSENT_PROFILE_ROUTINE,
     CONSENT_PROFILE_WORKSPACE_COMMAND,
     CONSENT_PROFILE_WORKSPACE_READ,
+    CONSENT_PROFILE_WORKSPACE_SESSION,
     CONSENT_TTL_SECONDS,
     NO_WORKSPACE_IDENTITY,
     ROUTINE_DATA_CLASSES,
     WORKSPACE_COMMAND_DATA_CLASSES,
     WORKSPACE_READ_DATA_CLASSES,
+    WORKSPACE_SESSION_MAX_USES,
+    WORKSPACE_SESSION_TTL_SECONDS,
     ConversationFact,
     ConversationState,
     FactKind,
@@ -54,6 +57,7 @@ WORKSPACE_PROOF_DATA_CLASS_SET = frozenset({"workspace_excerpt", "command_output
 WORKSPACE_PROOF_PROFILES = (
     CONSENT_PROFILE_WORKSPACE_READ,
     CONSENT_PROFILE_WORKSPACE_COMMAND,
+    CONSENT_PROFILE_WORKSPACE_SESSION,
 )
 
 
@@ -77,6 +81,15 @@ def workspace_read_classes_covered(
     )
 
 
+def workspace_session_consent_eligible(request: ProviderDisclosureRequestV2) -> bool:
+    """w 工作区会话许可准入：已绑定真实 workspace，且当前待发仅含常规或 proof-backed 工作区来源。"""
+
+    return request.workspace_identity_digest != NO_WORKSPACE_IDENTITY and (
+        request.grant_eligible
+        or workspace_read_classes_covered(request.data_classes, request.sources)
+    )
+
+
 def workspace_consent_profile(data_classes: tuple[str, ...]) -> str:
     """按本次 scope 选择要铸造的许可 profile：纯读仍铸 v1，含命令输出才升级。
 
@@ -95,6 +108,7 @@ def workspace_consent_scope_label(profile: str) -> str:
     return {
         CONSENT_PROFILE_WORKSPACE_READ: "read+routine",
         CONSENT_PROFILE_WORKSPACE_COMMAND: "read+command+routine",
+        CONSENT_PROFILE_WORKSPACE_SESSION: "workspace-session",
     }.get(profile, "routine")
 
 
@@ -184,13 +198,23 @@ def grant_availability(
     issued = parse_zoned_time(grant.issued_at)
     expires = parse_zoned_time(grant.expires_at)
     current = parse_zoned_time(now)
-    if expires - issued != timedelta(seconds=CONSENT_TTL_SECONDS):
+    expected_ttl = (
+        WORKSPACE_SESSION_TTL_SECONDS
+        if grant.profile == CONSENT_PROFILE_WORKSPACE_SESSION
+        else CONSENT_TTL_SECONDS
+    )
+    expected_max_uses = (
+        WORKSPACE_SESSION_MAX_USES
+        if grant.profile == CONSENT_PROFILE_WORKSPACE_SESSION
+        else CONSENT_MAX_USES
+    )
+    if expires - issued != timedelta(seconds=expected_ttl):
         return "invalid_lifetime"
     if current < issued:
         return "not_yet_valid"
     if current >= expires:
         return "expired"
-    if grant.uses_consumed >= CONSENT_MAX_USES:
+    if grant.uses_consumed >= expected_max_uses:
         return "exhausted"
     return None
 
@@ -850,14 +874,26 @@ def mint_provider_consent_grant(
         CONSENT_PROFILE_ROUTINE,
         CONSENT_PROFILE_WORKSPACE_READ,
         CONSENT_PROFILE_WORKSPACE_COMMAND,
+        CONSENT_PROFILE_WORKSPACE_SESSION,
     ):
         raise ValueError("provider consent grant profile is unsupported")
     allowed_classes = {
         CONSENT_PROFILE_WORKSPACE_READ: WORKSPACE_READ_DATA_CLASSES,
         CONSENT_PROFILE_WORKSPACE_COMMAND: WORKSPACE_COMMAND_DATA_CLASSES,
+        CONSENT_PROFILE_WORKSPACE_SESSION: WORKSPACE_COMMAND_DATA_CLASSES,
     }.get(profile, ROUTINE_DATA_CLASSES)
+    ttl_seconds = (
+        WORKSPACE_SESSION_TTL_SECONDS
+        if profile == CONSENT_PROFILE_WORKSPACE_SESSION
+        else CONSENT_TTL_SECONDS
+    )
+    max_uses = (
+        WORKSPACE_SESSION_MAX_USES
+        if profile == CONSENT_PROFILE_WORKSPACE_SESSION
+        else CONSENT_MAX_USES
+    )
     issued = parse_zoned_time(now)
-    expires = (issued + timedelta(seconds=CONSENT_TTL_SECONDS)).isoformat().replace(
+    expires = (issued + timedelta(seconds=ttl_seconds)).isoformat().replace(
         "+00:00",
         "Z",
     )
@@ -877,7 +913,7 @@ def mint_provider_consent_grant(
         "granted_action_seq": action_seq,
         "issued_at": issued_text,
         "expires_at": expires,
-        "max_uses": CONSENT_MAX_USES,
+        "max_uses": max_uses,
         "uses_consumed": 0,
         "status": ProviderConsentGrantStatus.ACTIVE,
     }

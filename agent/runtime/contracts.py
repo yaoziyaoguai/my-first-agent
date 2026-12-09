@@ -638,12 +638,15 @@ class GoalBootstrap:
     source_fact_id: str
     workspace_identity_digest: str
     authority_snapshot: str
+    allow_workspace_discovery: bool = False
 
     def __post_init__(self) -> None:
         if not all(
             (self.source_fact_id, self.workspace_identity_digest, self.authority_snapshot)
         ):
             raise ValueError("goal bootstrap fields must not be empty")
+        if not isinstance(self.allow_workspace_discovery, bool):
+            raise TypeError("goal bootstrap allow_workspace_discovery must be a bool")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1489,6 +1492,12 @@ WORKSPACE_COMMAND_DATA_CLASSES = tuple(
     sorted({*WORKSPACE_READ_DATA_CLASSES, "command_output"})
 )
 
+# v2 Lean Agent：一次性工作区会话信任（w），覆盖静态全量工具绑定 + routine +
+# proof-backed workspace_excerpt + approved/sandbox command_output。
+CONSENT_PROFILE_WORKSPACE_SESSION = "workspace_session_v1"
+WORKSPACE_SESSION_MAX_USES = 256
+WORKSPACE_SESSION_TTL_SECONDS = 28_800
+
 RESULT_CLASS_WORKSPACE_EXCERPT = "workspace_excerpt"
 RESULT_CLASS_COMMAND_OUTPUT = "command_output"
 RESULT_CLASSES = (RESULT_CLASS_WORKSPACE_EXCERPT, RESULT_CLASS_COMMAND_OUTPUT)
@@ -2229,15 +2238,26 @@ class ProviderConsentGrantV1:
             CONSENT_PROFILE_ROUTINE,
             CONSENT_PROFILE_WORKSPACE_READ,
             CONSENT_PROFILE_WORKSPACE_COMMAND,
+            CONSENT_PROFILE_WORKSPACE_SESSION,
         ):
             raise ValueError("provider consent grant profile is unsupported")
         object.__setattr__(self, "allowed_data_classes", tuple(self.allowed_data_classes))
         if tuple(sorted(set(self.allowed_data_classes))) != self.allowed_data_classes:
             raise ValueError("provider consent grant classes must be sorted and unique")
-        if self.profile == CONSENT_PROFILE_WORKSPACE_COMMAND:
+        if self.profile in (
+            CONSENT_PROFILE_WORKSPACE_COMMAND,
+            CONSENT_PROFILE_WORKSPACE_SESSION,
+        ):
             if self.allowed_data_classes != WORKSPACE_COMMAND_DATA_CLASSES:
                 raise ValueError(
                     "provider consent grant classes must match the workspace-command scope"
+                )
+            if (
+                self.profile == CONSENT_PROFILE_WORKSPACE_SESSION
+                and self.workspace_identity_digest == NO_WORKSPACE_IDENTITY
+            ):
+                raise ValueError(
+                    "workspace session consent requires a bound workspace identity"
                 )
         elif self.profile == CONSENT_PROFILE_WORKSPACE_READ:
             if self.allowed_data_classes != WORKSPACE_READ_DATA_CLASSES:
@@ -2256,7 +2276,12 @@ class ProviderConsentGrantV1:
             value = getattr(self, name)
             if not isinstance(value, int) or isinstance(value, bool):
                 raise TypeError(f"provider consent grant {name} must be an integer")
-        if self.max_uses != CONSENT_MAX_USES:
+        expected_max_uses = (
+            WORKSPACE_SESSION_MAX_USES
+            if self.profile == CONSENT_PROFILE_WORKSPACE_SESSION
+            else CONSENT_MAX_USES
+        )
+        if self.max_uses != expected_max_uses:
             raise ValueError("provider consent grant max_uses is fixed")
         if not 0 <= self.uses_consumed <= self.max_uses:
             raise ValueError("provider consent grant uses_consumed is out of range")
@@ -5405,6 +5430,38 @@ def source_result_since_latest_user(state: ConversationState) -> bool:
     )
 
 
+def non_workspace_source_result_since_latest_user(state: ConversationState) -> bool:
+    """open_discovery 模式下，工作区只读探索不关闭同轮 GoalProposal 窗口，外部/历史来源仍关闭。"""
+
+    latest_user = max(
+        (
+            index
+            for index, fact in enumerate(state.facts)
+            if fact.kind is FactKind.USER_MESSAGE
+        ),
+        default=-1,
+    )
+    for fact in state.facts[latest_user + 1 :]:
+        if (
+            fact.kind is not FactKind.TOOL_RESULT
+            or fact.content.get("executed") is not True
+            or fact.content.get("is_error") is not False
+        ):
+            continue
+        metadata = fact.content.get("metadata")
+        receipts = metadata.get("source_receipts") if isinstance(metadata, dict) else None
+        if not isinstance(receipts, list) or not receipts:
+            continue
+        for item in receipts:
+            kind = item.get("source_kind") if isinstance(item, dict) else None
+            if kind not in {
+                SourceKind.WORKSPACE_PATH.value,
+                SourceKind.WORKSPACE_EXCERPT.value,
+            }:
+                return True
+    return False
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class RuntimeAction:
     conversation_id: str
@@ -5598,6 +5655,20 @@ class GrantProviderWorkspaceReadConsent(RuntimeAction):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class GrantProviderWorkspaceSessionConsent(RuntimeAction):
+    """用户显式选择 w：一次性信任当前工作区会话（routine + proof-backed 读 + 命令输出）。"""
+
+    request_digest: str
+    scope_digest: str
+
+    def __post_init__(self) -> None:
+        if not self.request_digest or not self.scope_digest:
+            raise ValueError(
+                "provider workspace-session consent action must bind request and scope"
+            )
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class RevokeProviderConsent(RuntimeAction):
     """撤销当前会话范围许可；不触发 provider/tool，也不伪造网络中断。"""
 
@@ -5699,6 +5770,8 @@ Action: TypeAlias = (
     | CancelRun
     | AcknowledgeProviderDisclosure
     | GrantProviderConsent
+    | GrantProviderWorkspaceReadConsent
+    | GrantProviderWorkspaceSessionConsent
     | RevokeProviderConsent
     | SelectGoal
     | PauseGoal

@@ -1089,9 +1089,19 @@ class AgentRuntime:
                 if active.batch_cursor >= len(active.tool_calls):
                     raise RuntimeError("tool cursor is outside the active batch")
                 call = active.tool_calls[active.batch_cursor]
+                is_readonly_sandbox = (
+                    call.name == "sandbox_exec"
+                    and isinstance(call.arguments, dict)
+                    and call.arguments.get("mode") == "read-only"
+                    and call.arguments.get("network", "off") == "off"
+                )
                 # U3 契约:没有 durable Goal 时,effectful 任务工具必须在 prepare
-                # 之前 fail closed;side_effect 只按名字取自 definitions 声明。
-                if current.state.goal is None and self._is_effectful_tool(call.name):
+                # 之前 fail closed;只读 Seatbelt sandbox_exec 由 tool_runtime 策略重验。
+                if (
+                    current.state.goal is None
+                    and self._is_effectful_tool(call.name)
+                    and not is_readonly_sandbox
+                ):
                     failed = fail_run(
                         current.state,
                         code="effectful_tool_requires_goal",

@@ -1,0 +1,1848 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="paper">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>执笔 Zhibi — 长篇文学创作工作台交互原型 (v0.1)</title>
+  <style>
+    :root[data-theme="paper"] {
+      --bg-app: #f4f1ea;
+      --bg-sidebar: #ebe6dc;
+      --bg-canvas: #faf8f3;
+      --bg-elevated: #ffffff;
+      --bg-subtle: #e3ddd1;
+      --bg-beat: #f3efe6;
+      --text-primary: #1f1d1a;
+      --text-secondary: #57524a;
+      --text-muted: #7a7368;
+      --border-subtle: #dcd5c7;
+      --border-strong: #c4bba9;
+      --accent: #8b3a2b;
+      --accent-soft: rgba(139, 58, 43, 0.11);
+      --accent-hover: #722e21;
+      --entity-pill: rgba(36, 94, 118, 0.11);
+      --entity-text: #1c4f64;
+      --entity-border: rgba(36, 94, 118, 0.35);
+      --err-bg: rgba(185, 45, 35, 0.09);
+      --err-text: #a12319;
+      --err-line: #c93326;
+      --warn-bg: rgba(180, 105, 14, 0.10);
+      --warn-text: #8c5108;
+      --warn-line: #c77712;
+      --ok-bg: rgba(33, 114, 68, 0.11);
+      --ok-text: #1c643b;
+      --diff-del-bg: rgba(196, 53, 40, 0.15);
+      --diff-del-text: #942016;
+      --diff-ins-bg: rgba(35, 128, 75, 0.16);
+      --diff-ins-text: #155c33;
+      --shadow-float: 0 12px 32px rgba(31, 29, 26, 0.13);
+    }
+
+    :root[data-theme="ink"] {
+      --bg-app: #141413;
+      --bg-sidebar: #1b1b19;
+      --bg-canvas: #1f1e1c;
+      --bg-elevated: #282724;
+      --bg-subtle: #2e2c28;
+      --bg-beat: #242320;
+      --text-primary: #ebe6dd;
+      --text-secondary: #b5aea2;
+      --text-muted: #8a8377;
+      --border-subtle: #32302b;
+      --border-strong: #46433c;
+      --accent: #d97757;
+      --accent-soft: rgba(217, 119, 87, 0.16);
+      --accent-hover: #e48a6d;
+      --entity-pill: rgba(92, 179, 214, 0.15);
+      --entity-text: #8ad2f0;
+      --entity-border: rgba(92, 179, 214, 0.42);
+      --err-bg: rgba(235, 87, 87, 0.15);
+      --err-text: #ff9494;
+      --err-line: #eb5757;
+      --warn-bg: rgba(242, 169, 59, 0.15);
+      --warn-text: #f7c26b;
+      --warn-line: #e59a28;
+      --ok-bg: rgba(74, 189, 122, 0.15);
+      --ok-text: #7be0a4;
+      --diff-del-bg: rgba(235, 87, 87, 0.22);
+      --diff-del-text: #ffb0b0;
+      --diff-ins-bg: rgba(74, 189, 122, 0.22);
+      --diff-ins-text: #93ebb6;
+      --shadow-float: 0 14px 36px rgba(0, 0, 0, 0.48);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--bg-app);
+      color: var(--text-primary);
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      font-size: 14px;
+      line-height: 1.5;
+      transition: background 0.18s ease, color 0.18s ease;
+    }
+
+    button, input, textarea, select {
+      font-family: inherit;
+      color: inherit;
+    }
+
+    button {
+      cursor: pointer;
+      border: none;
+      background: none;
+    }
+
+    button:focus-visible, textarea:focus-visible, input:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    /* Top Native-like macOS Titlebar */
+    .titlebar {
+      height: 46px;
+      background: var(--bg-sidebar);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 16px;
+      user-select: none;
+      flex-shrink: 0;
+    }
+
+    .titlebar-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .traffic-lights {
+      display: flex;
+      gap: 7px;
+      align-items: center;
+    }
+
+    .dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+    }
+    .dot.close { background: #ed6a5e; }
+    .dot.min { background: #f4bf4f; }
+    .dot.max { background: #61c554; }
+
+    .brand-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      font-size: 13.5px;
+      letter-spacing: 0.02em;
+    }
+
+    .badge-db {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      background: var(--bg-subtle);
+      padding: 2px 8px;
+      border-radius: 5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    .titlebar-center {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .quota-bar-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      background: var(--bg-canvas);
+      padding: 4px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border-subtle);
+    }
+
+    .quota-track {
+      width: 84px;
+      height: 6px;
+      background: var(--bg-subtle);
+      border-radius: 99px;
+      overflow: hidden;
+    }
+
+    .quota-fill {
+      height: 100%;
+      background: var(--accent);
+      width: 72%;
+      transition: width 0.25s ease;
+    }
+
+    .titlebar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .toolbar-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-canvas);
+      transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+    }
+
+    .toolbar-btn:hover {
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+    }
+
+    .toolbar-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: var(--accent);
+      font-weight: 500;
+    }
+
+    /* Main 3-Pane Workbench */
+    .workbench {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 280px minmax(480px, 1fr) 340px;
+      overflow: hidden;
+      transition: grid-template-columns 0.2s ease;
+    }
+
+    .workbench.focus-mode {
+      grid-template-columns: 0px minmax(480px, 1fr) 0px;
+    }
+
+    .workbench.focus-mode .left-pane,
+    .workbench.focus-mode .right-pane {
+      opacity: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+
+    /* Left Pane */
+    .left-pane {
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .pane-section-header {
+      padding: 12px 14px 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+    }
+
+    .chapter-tree {
+      padding: 0 8px 10px;
+      border-bottom: 1px solid var(--border-subtle);
+      overflow-y: auto;
+      max-height: 215px;
+    }
+
+    .volume-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      padding: 6px 8px 4px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .chapter-item {
+      width: 100%;
+      text-align: left;
+      padding: 7px 10px;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      color: var(--text-secondary);
+      margin-bottom: 2px;
+      transition: background 0.12s ease;
+    }
+
+    .chapter-item:hover {
+      background: var(--bg-subtle);
+      color: var(--text-primary);
+    }
+
+    .chapter-item.active {
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      font-weight: 600;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+    }
+
+    .chapter-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--text-muted);
+      font-weight: 400;
+    }
+
+    .status-lamp {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    .lamp-sealed { background: #2b8a52; }
+    .lamp-draft { background: #d48217; }
+    .lamp-empty { background: var(--border-strong); }
+
+    /* Temporal Codex Drawer */
+    .codex-drawer {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .timeline-box {
+      margin: 0 12px 10px;
+      padding: 10px 12px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+    }
+
+    .timeline-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      margin-bottom: 6px;
+    }
+
+    .timeline-chapter-badge {
+      font-weight: 600;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 1px 7px;
+      border-radius: 4px;
+    }
+
+    .timeline-slider {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .timeline-ticks {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10.5px;
+      color: var(--text-muted);
+      margin-top: 3px;
+    }
+
+    .codex-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 0 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .codex-card {
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 10px 12px;
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+
+    .codex-card.triggered {
+      border-color: var(--entity-border);
+    }
+
+    .codex-card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 4px;
+    }
+
+    .codex-name {
+      font-weight: 600;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .codex-cat {
+      font-size: 10.5px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+    }
+
+    .codex-aliases {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    .codex-state {
+      font-size: 12px;
+      color: var(--text-primary);
+      background: var(--bg-elevated);
+      padding: 6px 8px;
+      border-radius: 6px;
+      border-left: 3px solid var(--accent);
+      line-height: 1.45;
+    }
+
+    .codex-ver-tag {
+      display: inline-block;
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--accent);
+      margin-bottom: 2px;
+    }
+
+    /* Center Pane: Beats + Literary Canvas */
+    .center-pane {
+      background: var(--bg-canvas);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .beats-panel {
+      background: var(--bg-beat);
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 12px 28px;
+      transition: padding 0.18s ease;
+    }
+
+    .beats-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+
+    .beats-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .beats-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #ffffff;
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 6px 13px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.15s ease;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+    }
+
+    .beats-input {
+      width: 100%;
+      min-height: 70px;
+      resize: vertical;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: 7px;
+      padding: 9px 12px;
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--text-primary);
+    }
+
+    .beats-pills-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-top: 8px;
+      font-size: 11.5px;
+    }
+
+    .scan-label {
+      color: var(--text-muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+    }
+
+    .hit-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--entity-pill);
+      color: var(--entity-text);
+      border: 1px solid var(--entity-border);
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .foreshadow-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--warn-bg);
+      color: var(--warn-text);
+      border: 1px solid rgba(199, 119, 18, 0.35);
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+
+    /* Literary Canvas */
+    .canvas-toolbar {
+      padding: 8px 28px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-muted);
+      background: var(--bg-canvas);
+    }
+
+    .canvas-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .mini-btn {
+      padding: 3px 9px;
+      border-radius: 5px;
+      border: 1px solid var(--border-subtle);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      background: var(--bg-elevated);
+    }
+
+    .mini-btn.active {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--accent-soft);
+      font-weight: 500;
+    }
+
+    .canvas-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 34px 48px 96px;
+    }
+
+    .manuscript-sheet {
+      max-width: 680px;
+      margin: 0 auto;
+    }
+
+    .manuscript-sheet.serif-font .prose-body {
+      font-family: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
+    }
+
+    .chapter-heading {
+      font-size: 24px;
+      font-weight: 700;
+      margin-bottom: 22px;
+      letter-spacing: 0.02em;
+      color: var(--text-primary);
+    }
+
+    .prose-body {
+      font-size: 17px;
+      line-height: 1.95;
+      color: var(--text-primary);
+      letter-spacing: 0.015em;
+    }
+
+    .prose-p {
+      margin-bottom: 16px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      transition: background 0.15s ease;
+      position: relative;
+    }
+
+    .manuscript-sheet.indent-mode .prose-p {
+      text-indent: 2em;
+      margin-bottom: 10px;
+    }
+
+    .prose-p:hover {
+      background: rgba(139, 58, 43, 0.035);
+    }
+
+    .prose-p.selected-para {
+      background: var(--accent-soft);
+      outline: 1px dashed var(--accent);
+    }
+
+    /* Inline Decorations inside Prose */
+    .dec-entity {
+      border-bottom: 1.5px dotted var(--entity-text);
+      color: inherit;
+      cursor: help;
+      padding-bottom: 1px;
+      transition: background 0.12s ease;
+    }
+
+    .dec-entity:hover {
+      background: var(--entity-pill);
+    }
+
+    .dec-hard-err {
+      text-decoration: underline wavy var(--err-line);
+      text-underline-offset: 4px;
+      background: var(--err-bg);
+      cursor: pointer;
+      border-radius: 3px;
+      padding: 0 2px;
+    }
+
+    .dec-ai-slop {
+      text-decoration: underline dashed var(--warn-line);
+      text-underline-offset: 4px;
+      background: var(--warn-bg);
+      cursor: pointer;
+      border-radius: 3px;
+      padding: 0 2px;
+    }
+
+    /* Word-level Inline Diff Box */
+    .inline-diff-box {
+      text-indent: 0;
+      margin: 10px 0 16px;
+      padding: 12px 14px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--accent);
+      border-radius: 8px;
+      box-shadow: var(--shadow-float);
+      font-size: 15.5px;
+      line-height: 1.8;
+    }
+
+    .diff-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-bottom: 8px;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+    }
+
+    .diff-del {
+      background: var(--diff-del-bg);
+      color: var(--diff-del-text);
+      text-decoration: line-through;
+      padding: 1px 4px;
+      border-radius: 3px;
+    }
+
+    .diff-ins {
+      background: var(--diff-ins-bg);
+      color: var(--diff-ins-text);
+      padding: 1px 4px;
+      border-radius: 3px;
+      font-weight: 500;
+    }
+
+    .diff-btn-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+      justify-content: flex-end;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+    }
+
+    .btn-accept {
+      background: #237a48;
+      color: #fff;
+      padding: 4px 11px;
+      border-radius: 5px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    .btn-reject {
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      padding: 4px 11px;
+      border-radius: 5px;
+      font-size: 12px;
+    }
+
+    /* Right Pane: Audit & Context & Seal */
+    .right-pane {
+      background: var(--bg-sidebar);
+      border-left: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .tab-bar {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      padding: 8px 10px 0;
+      gap: 4px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .tab-btn {
+      padding: 8px 6px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-muted);
+      border-bottom: 2px solid transparent;
+      text-align: center;
+      transition: color 0.12s ease;
+    }
+
+    .tab-btn:hover {
+      color: var(--text-primary);
+    }
+
+    .tab-btn.active {
+      color: var(--accent);
+      border-bottom-color: var(--accent);
+      font-weight: 600;
+    }
+
+    .tab-count {
+      display: inline-block;
+      font-size: 10.5px;
+      padding: 0 5px;
+      border-radius: 99px;
+      background: var(--err-bg);
+      color: var(--err-text);
+      margin-left: 3px;
+    }
+
+    .right-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .info-card {
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 12px;
+    }
+
+    .info-card-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .gate-item {
+      padding: 10px;
+      border-radius: 7px;
+      margin-bottom: 8px;
+      font-size: 12.5px;
+      line-height: 1.5;
+    }
+
+    .gate-item:last-child {
+      margin-bottom: 0;
+    }
+
+    .gate-hard {
+      background: var(--err-bg);
+      border: 1px solid rgba(201, 51, 38, 0.28);
+    }
+
+    .gate-soft {
+      background: var(--warn-bg);
+      border: 1px solid rgba(199, 119, 18, 0.28);
+    }
+
+    .gate-ok {
+      background: var(--ok-bg);
+      border: 1px solid rgba(33, 114, 68, 0.25);
+      color: var(--ok-text);
+    }
+
+    .gate-tag {
+      font-size: 11px;
+      font-weight: 600;
+      margin-bottom: 4px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .gate-hard .gate-tag { color: var(--err-text); }
+    .gate-soft .gate-tag { color: var(--warn-text); }
+
+    .gate-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    .gate-act-btn {
+      font-size: 11.5px;
+      padding: 3px 9px;
+      border-radius: 5px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      font-weight: 500;
+    }
+
+    .gate-act-btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    /* Token Budget Breakdown */
+    .budget-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      padding: 6px 0;
+      border-bottom: 1px dashed var(--border-subtle);
+    }
+    .budget-row:last-child { border-bottom: none; }
+
+    .budget-tokens {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    /* Patch Checklist for Chapter Seal */
+    .patch-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--border-subtle);
+      font-size: 12.5px;
+    }
+    .patch-item:last-child { border-bottom: none; }
+
+    .patch-item input[type="checkbox"] {
+      margin-top: 3px;
+      accent-color: var(--accent);
+    }
+
+    .model-route-pill {
+      font-size: 11px;
+      color: var(--text-secondary);
+      background: var(--bg-subtle);
+      padding: 6px 10px;
+      border-radius: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    /* Hover Floating Tooltip for Entities */
+    .entity-tooltip {
+      position: fixed;
+      z-index: 90;
+      width: 270px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      border-radius: 9px;
+      padding: 11px 13px;
+      box-shadow: var(--shadow-float);
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(4px);
+      transition: opacity 0.14s ease, transform 0.14s ease;
+    }
+
+    .entity-tooltip.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Toast Notification */
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: var(--text-primary);
+      color: var(--bg-canvas);
+      padding: 9px 18px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 500;
+      box-shadow: var(--shadow-float);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      z-index: 100;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Modal for Bootstrap Import */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 14, 12, 0.55);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 95;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-card {
+      width: 480px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      padding: 20px 22px;
+      box-shadow: var(--shadow-float);
+    }
+
+    .svg-icon {
+      width: 15px;
+      height: 15px;
+      stroke: currentColor;
+      stroke-width: 1.7;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Native Titlebar -->
+  <header class="titlebar">
+    <div class="titlebar-left">
+      <div class="traffic-lights" aria-hidden="true">
+        <span class="dot close"></span>
+        <span class="dot min"></span>
+        <span class="dot max"></span>
+      </div>
+      <div class="brand-title">
+        <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 19l7-7 3 3-7 7-3-3z"></path>
+          <path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"></path>
+          <path d="M2 2l7.586 7.586"></path>
+        </svg>
+        <span>执笔 Zhibi</span>
+        <span style="color: var(--text-muted); font-weight: 400;">/ 《烬海长歌》</span>
+        <span class="badge-db" id="syncHashBadge">book.zhibi.db · blake3:7f3a9c</span>
+      </div>
+    </div>
+
+    <div class="titlebar-center">
+      <div class="quota-bar-wrap" title="今日连载日更目标进度">
+        <span>今日码字</span>
+        <strong id="dailyWordsText" style="color: var(--text-primary);">4,320 / 6,000</strong>
+        <div class="quota-track"><div class="quota-fill" id="dailyQuotaFill"></div></div>
+      </div>
+    </div>
+
+    <div class="titlebar-right">
+      <button class="toolbar-btn" id="btnImportModal" type="button">
+        <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="7 10 12 15 17 10"></polyline>
+          <line x1="12" y1="15" x2="12" y2="3"></line>
+        </svg>
+        <span>旧稿逆向建档</span>
+      </button>
+      <button class="toolbar-btn" id="btnFocusMode" type="button">
+        <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <polyline points="15 3 21 3 21 9"></polyline>
+          <polyline points="9 21 3 21 3 15"></polyline>
+          <line x1="21" y1="3" x2="14" y2="10"></line>
+          <line x1="3" y1="21" x2="10" y2="14"></line>
+        </svg>
+        <span>沉浸模式</span>
+      </button>
+      <button class="toolbar-btn" id="btnThemeToggle" type="button">
+        <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+        </svg>
+        <span id="themeLabel">松烟暗夜</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- 3-Pane Workbench -->
+  <main class="workbench" id="workbench">
+
+    <!-- LEFT PANE: Manuscript Tree & Temporal Codex -->
+    <aside class="left-pane" aria-label="章节脉络与时间轴设定集">
+      <div class="pane-section-header">
+        <span>书卷与章节脉络</span>
+        <span style="font-weight: 400;">共 43 章</span>
+      </div>
+      <div class="chapter-tree" id="chapterTree">
+        <div class="volume-label">
+          <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+          <span>第二卷 · 北境风雪</span>
+        </div>
+        <button class="chapter-item" data-ch="12" type="button">
+          <span>第 12 章 · 断剑崖之约</span>
+          <span class="chapter-meta">3,180字 <span class="status-lamp lamp-sealed" title="已封章入库"></span></span>
+        </button>
+        <button class="chapter-item active" data-ch="42" type="button">
+          <span>第 42 章 · 风雪夜归茶寮</span>
+          <span class="chapter-meta" id="ch42Meta">2,460字 <span class="status-lamp lamp-draft" id="ch42Lamp" title="精修审校中"></span></span>
+        </button>
+        <button class="chapter-item" data-ch="43" type="button">
+          <span>第 43 章 · 梆声起（零配置新章）</span>
+          <span class="chapter-meta">0字 <span class="status-lamp lamp-empty" title="待起草"></span></span>
+        </button>
+      </div>
+
+      <div class="codex-drawer">
+        <div class="pane-section-header">
+          <span>动态时间轴 Codex</span>
+          <span id="codexHitCount" style="color: var(--entity-text);">本章命中 3 项</span>
+        </div>
+
+        <div class="timeline-box">
+          <div class="timeline-top">
+            <span style="color: var(--text-secondary);">时间轴状态切片</span>
+            <span class="timeline-chapter-badge" id="sliderBadge">截止第 41 章快照</span>
+          </div>
+          <input
+            type="range"
+            min="1"
+            max="42"
+            value="41"
+            class="timeline-slider"
+            id="timelineSlider"
+            aria-label="拖动预览不同章节号下的角色与道具状态"
+          />
+          <div class="timeline-ticks">
+            <span>Ch.1 开篇</span>
+            <span>Ch.12 断剑崖</span>
+            <span>Ch.18 经脉受损</span>
+            <span id="maxTickLabel">Ch.41 当前</span>
+          </div>
+        </div>
+
+        <div class="codex-list" id="codexList"></div>
+      </div>
+    </aside>
+
+    <!-- CENTER PANE: Scene Beats + Literary Prose Canvas -->
+    <section class="center-pane" aria-label="场景节拍与正文创作画布">
+      <div class="beats-panel">
+        <div class="beats-header">
+          <div class="beats-title">
+            <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+              <polyline points="2 17 12 22 22 17"></polyline>
+              <polyline points="2 12 12 17 22 12"></polyline>
+            </svg>
+            <span>本章场景节拍卡（Scene Beats · 作者掌控剧情方向盘）</span>
+          </div>
+          <div class="beats-actions">
+            <button class="btn-primary" id="btnStreamDraft" type="button">
+              <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <polygon points="5 3 19 12 5 21 5 3"></polygon>
+              </svg>
+              <span id="btnStreamText">按节拍流式续写尾段</span>
+            </button>
+          </div>
+        </div>
+        <textarea class="beats-input" id="beatsInput" aria-label="输入本章3到5行核心场景节拍">1. 陆沉冒风雪推开望江茶寮木门，用暗语试探瞎眼老崔；
+2. 借递热茶亮出半块青铜令牌（推进 Ch.7 镇北军暗桩伏笔）；
+3. 结尾茶寮窗外骤然响起三声急梆，留章末悬念钩子。</textarea>
+        <div class="beats-pills-row" id="beatsPillsRow"></div>
+      </div>
+
+      <div class="canvas-toolbar">
+        <div class="canvas-controls">
+          <button class="mini-btn active" id="btnFontSerif" type="button">宋体文学衬线</button>
+          <button class="mini-btn active" id="btnIndentMode" type="button">首行缩进两格</button>
+          <button class="mini-btn" id="btnCmdKDemo" type="button">Cmd+K 选段词级 Diff 精修</button>
+        </div>
+        <div style="display: flex; gap: 12px; align-items: center;">
+          <span>波浪线诊断：<strong style="color: var(--err-text);" id="errCountTop">2 处事实冲突</strong> · <strong style="color: var(--warn-text);" id="warnCountTop">1 处 AI 腔套话</strong></span>
+        </div>
+      </div>
+
+      <div class="canvas-scroll">
+        <article class="manuscript-sheet serif-font indent-mode" id="manuscriptSheet">
+          <h1 class="chapter-heading" id="chapterTitleHeading">第四十二章 风雪夜归茶寮</h1>
+          <div class="prose-body" id="proseBody"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- RIGHT PANE: Context Bill, Dual Gates & Chapter Seal -->
+    <aside class="right-pane" aria-label="上下文预览与双门禁审校台">
+      <nav class="tab-bar" role="tablist">
+        <button class="tab-btn active" data-tab="gates" role="tab" type="button">
+          双门禁审校 <span class="tab-count" id="gateBadgeCount">3</span>
+        </button>
+        <button class="tab-btn" data-tab="context" role="tab" type="button">
+          上下文账单
+        </button>
+        <button class="tab-btn" data-tab="seal" role="tab" type="button">
+          封章回写
+        </button>
+      </nav>
+
+      <div class="right-scroll" id="rightPaneContent"></div>
+    </aside>
+  </main>
+
+  <!-- Floating Entity Snapshot Tooltip -->
+  <div class="entity-tooltip" id="entityTooltip" role="tooltip"></div>
+
+  <!-- Bootstrap Old Manuscript Modal -->
+  <div class="modal-backdrop" id="importModal" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+    <div class="modal-card">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+        <h2 id="importModalTitle" style="font-size: 16px; font-weight: 600;">旧稿逆向建档（零前置填表冷启动）</h2>
+        <button id="btnCloseModal" style="color: var(--text-muted); font-size: 18px; padding: 2px 6px;" type="button" aria-label="关闭弹窗">×</button>
+      </div>
+      <p style="font-size: 13px; color: var(--text-secondary); line-height: 1.6; margin-bottom: 14px;">
+        已有几十万字存稿？拖入 <code>.txt</code> 或 <code>.md</code> 文件夹，Rust 自动按章切分入库，并由轻量快模型（Auditor）在后台扫描前文，逆向提炼出<strong>角色时间轴卡片、核心道具与未回收伏笔草稿</strong>，勾选确认即可接着最新一章续写。
+      </p>
+      <div style="background: var(--bg-beat); border: 1px dashed var(--border-strong); border-radius: 8px; padding: 16px; text-align: center; margin-bottom: 16px;">
+        <div style="font-weight: 600; font-size: 13px; margin-bottom: 4px;">示例：已解析《烬海长歌》前 41 章（12.8 万字）</div>
+        <div style="font-size: 12px; color: var(--text-muted);">自动识别出 14 名角色、9 件关键法宝、6 条待填伏笔（耗时 4.2 秒）</div>
+      </div>
+      <div style="display: flex; justify-content: flex-end; gap: 8px;">
+        <button class="btn-reject" id="btnCancelModal" type="button">关闭预览</button>
+        <button class="btn-primary" id="btnConfirmImportDemo" type="button">模拟载入逆向建档结果</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast" id="toastMsg"></div>
+
+  <script>
+    // --- Core Temporal Codex Data (Demonstrating effective_chapter folding) ---
+    const CODEX_DB = [
+      {
+        id: "luchen",
+        name: "陆沉",
+        category: "主角",
+        aliases: ["陆沉", "阿沉", "北境弃徒"],
+        progressions: [
+          { ch: 1, label: "Ch.1 开篇状态", text: "镇北军斥候，右手使长剑「霜华」，境界凝脉三层。" },
+          { ch: 18, label: "Ch.18 寒渊受损后", text: "左手经脉寸断（忌使双手重兵），改用右手短刃「灰隼」，境界归墟一层。" }
+        ]
+      },
+      {
+        id: "laocui",
+        name: "崔掌柜",
+        category: "暗桩配角",
+        aliases: ["崔掌柜", "瞎眼老崔", "老崔"],
+        progressions: [
+          { ch: 1, label: "Ch.1 初始设定", text: "望江茶寮掌柜，早年遭伏击致左眼彻底失明（左眼覆灰布），仅右眼视物，听风辨位极准。" }
+        ]
+      },
+      {
+        id: "yufu",
+        name: "青铜鱼符",
+        category: "关键伏笔道具",
+        aliases: ["青铜鱼符", "半块青铜令牌", "青铜令牌", "鱼符"],
+        progressions: [
+          { ch: 1, label: "Ch.1~6 未登场", text: "尚未在正文中出现。" },
+          { ch: 7, label: "Ch.7 遗物拾得", text: "陆沉自沈老旧宅暗格拾得，背面刻有「镇北·丙字」暗记。" },
+          { ch: 12, label: "Ch.12 断剑崖激战后", text: "挡下致命一击后左半枚崩裂遗失，目前陆沉怀中仅剩右半枚残片。" }
+        ]
+      }
+    ];
+
+    // --- Interactive Chapter State ---
+    const state = {
+      currentChapter: 42,
+      sliderChapter: 41,
+      maxSealedChapter: 41,
+      activeTab: "gates",
+      serif: true,
+      indent: true,
+      focusMode: false,
+      fixEyeApplied: false,
+      fixTokenApplied: false,
+      fixSlopApplied: false,
+      ignoredIds: {},
+      activeDiffTarget: null, // 'eye' | 'slop' | 'cmdk'
+      streamedTailAdded: false,
+      chapter42Sealed: false,
+      dailyWords: 4320
+    };
+
+    function getFoldedProgression(entry, atChapter) {
+      let chosen = entry.progressions[0];
+      for (const p of entry.progressions) {
+        if (p.ch <= atChapter) chosen = p;
+      }
+      return chosen;
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById("toastMsg");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+    }
+
+    // --- Simulated Aho-Corasick Beat Scanner ---
+    function scanBeats() {
+      const text = document.getElementById("beatsInput").value;
+      const hits = CODEX_DB.filter(entry => entry.aliases.some(a => text.includes(a)));
+      const row = document.getElementById("beatsPillsRow");
+      document.getElementById("codexHitCount").textContent = `本章命中 ${hits.length} 项`;
+
+      let html = `<span class="scan-label">aho-corasick 0.3ms 命中:</span>`;
+      for (const h of hits) {
+        const snap = getFoldedProgression(h, state.maxSealedChapter);
+        html += `<span class="hit-pill" data-entity="${h.id}" title="${snap.text}">${h.name} (${snap.label.split(" ")[0]})</span>`;
+      }
+      if (text.includes("伏笔") || text.includes("令牌") || text.includes("鱼符")) {
+        html += `<span class="foreshadow-pill" id="pillForeshadow">关联伏笔: Ch.7 镇北军暗桩 (待推进)</span>`;
+      }
+      row.innerHTML = html;
+
+      row.querySelectorAll(".hit-pill").forEach(pill => {
+        pill.addEventListener("click", () => {
+          state.sliderChapter = state.maxSealedChapter;
+          document.getElementById("timelineSlider").value = state.sliderChapter;
+          renderCodex();
+          showToast(`已对齐至截止第 ${state.sliderChapter} 章的「${pill.textContent}」状态快照`);
+        });
+      });
+      const fp = document.getElementById("pillForeshadow");
+      if (fp) {
+        fp.addEventListener("click", () => {
+          state.activeTab = "context";
+          syncTabs();
+          renderRightPane();
+        });
+      }
+      return hits.map(h => h.id);
+    }
+
+    // --- Render Left Codex Cards ---
+    function renderCodex() {
+      const hitIds = new Set(
+        CODEX_DB.filter(e => e.aliases.some(a => document.getElementById("beatsInput").value.includes(a))).map(e => e.id)
+      );
+      document.getElementById("sliderBadge").textContent = `截止第 ${state.sliderChapter} 章快照`;
+      const listEl = document.getElementById("codexList");
+      listEl.innerHTML = CODEX_DB.map(entry => {
+        const snap = getFoldedProgression(entry, state.sliderChapter);
+        const triggered = hitIds.has(entry.id) ? "triggered" : "";
+        return `
+          <div class="codex-card ${triggered}">
+            <div class="codex-card-head">
+              <span class="codex-name">${entry.name}</span>
+              <span class="codex-cat">${entry.category}</span>
+            </div>
+            <div class="codex-aliases">别名触发词：${entry.aliases.join(" / ")}</div>
+            <div class="codex-state">
+              <div class="codex-ver-tag">${snap.label}</div>
+              <div>${snap.text}</div>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    // --- Render Center Manuscript Canvas ---
+    function renderCanvas() {
+      const heading = document.getElementById("chapterTitleHeading");
+      const body = document.getElementById("proseBody");
+
+      if (state.currentChapter === 12) {
+        heading.textContent = "第十二章 断剑崖之约（已封章历史稿）";
+        body.innerHTML = `
+          <p class="prose-p">风卷着碎石掠过断剑崖，铁索在深涧上方发出刺耳的铮鸣。<span class="dec-entity" data-entity="luchen">陆沉</span>横剑胸前，左臂衣袖已被罡风割裂，怀中那枚<span class="dec-entity" data-entity="yufu">青铜鱼符</span>正面替他挡下了黑衣统领的致命一击。</p>
+          <p class="prose-p">只听“咔嚓”一声脆响，青铜鱼符左半枚应声崩裂，跌入万丈云海，只余右半枚残片死死嵌进掌心血肉之中。</p>
+        `;
+        bindEntityHover();
+        return;
+      }
+
+      if (state.currentChapter === 43) {
+        heading.textContent = "第四十三章 梆声起";
+        body.innerHTML = `
+          <p class="prose-p" style="color: var(--text-muted);">零前置填表限制——你可以直接在上方写 3 行本章场景节拍，也可以直接在此处敲击键盘开写。所有新出现的角色名与道具将在封章时自动提示归档。</p>
+        `;
+        return;
+      }
+
+      heading.textContent = "第四十二章 风雪夜归茶寮";
+
+      // Paragraph 1
+      const p1 = `<p class="prose-p">暮色被北境的暴雪压得极低，望江茶寮挑出的那盏旧竹灯在风里摇晃不定。<span class="dec-entity" data-entity="luchen">陆沉</span>推开虚掩的木门，抖落肩头积雪，右手按在腰间短刃「灰隼」的鲨鱼皮鞘上，刻意避开了左手旧伤未愈的经脉。</p>`;
+
+      // Paragraph 2 (Contains Hard Gate errors unless fixed)
+      let eyeSpan = state.fixEyeApplied
+        ? `独眼微眯，仅剩的右眼透出鹰隼般的精光，枯瘦耳廓微动便辨出了来人脚步`
+        : (state.ignoredIds["eye"]
+            ? `双目微眯，两只眼睛透出鹰隼般的精光`
+            : `<span class="dec-hard-err" data-issue="eye" title="硬门禁拦截：崔掌柜在 Ch.1 设定左眼已彻底失明，点击原位修复">双目微眯，两只眼睛透出鹰隼般的精光</span>`);
+
+      let tokenSpan = state.fixTokenApplied
+        ? `那枚边缘崩裂的右半块<span class="dec-entity" data-entity="yufu">青铜鱼符</span>残片`
+        : (state.ignoredIds["token"]
+            ? `那枚完整无缺的<span class="dec-entity" data-entity="yufu">青铜鱼符</span>`
+            : `<span class="dec-hard-err" data-issue="token" title="硬门禁拦截：青铜鱼符在 Ch.12 左半枚已崩裂遗失，点击原位修复">那枚完整无缺的青铜鱼符</span>`);
+
+      const p2 = `<p class="prose-p">柜台后的<span class="dec-entity" data-entity="laocui">老崔</span>停下擦拭粗瓷碗的动作，${eyeSpan}。待热茶斟满，陆沉指节叩击桌面三下，顺着茶雾将${tokenSpan}推过桌面暗纹。</p>`;
+
+      // Optional Inline Diff Box for Hard Continuity Fix
+      let diffBoxEye = "";
+      if (state.activeDiffTarget === "eye") {
+        diffBoxEye = `
+          <div class="inline-diff-box">
+            <div class="diff-header">
+              <span><strong>硬门禁原位修复预览</strong>（similar 词级差分 · 对齐 Ch.1 左眼失明 & Ch.12 鱼符残片设定）</span>
+              <span>快捷键: Tab 采纳 / Esc 取消</span>
+            </div>
+            <div>
+              柜台后的老崔停下擦拭粗瓷碗的动作，<span class="diff-del">双目微眯，两只眼睛透出鹰隼般的精光</span><span class="diff-ins">独眼微眯，仅剩的右眼透出鹰隼般的精光，枯瘦耳廓微动便辨出了来人脚步</span>。待热茶斟满，陆沉指节叩击桌面三下，顺着茶雾将<span class="diff-del">那枚完整无缺的青铜鱼符</span><span class="diff-ins">那枚边缘崩裂的右半块青铜鱼符残片</span>推过桌面暗纹。
+            </div>
+            <div class="diff-btn-row">
+              <button class="btn-reject" data-diff-cancel type="button">取消</button>
+              <button class="btn-accept" data-diff-accept="eye_and_token" type="button">采纳修复并消除吃书冲突</button>
+            </div>
+          </div>
+        `;
+      }
+
+      // Paragraph 3 (Contains Soft Gate AI Slop cliché unless fixed)
+      let p3 = "";
+      if (state.fixSlopApplied) {
+        p3 = `<p class="prose-p">茶寮内一时只剩炭火毕剥声。陆沉没有追问，只将茶盏往老崔面前又推近半寸，指腹摩挲着断口处的「丙字」刻痕。</p>`;
+      } else {
+        const slopInner = `空气仿佛在这一刻彻底凝固了，陆沉嘴角勾起一抹冰冷的弧度，眼中闪过一丝不易察觉的寒芒。`;
+        p3 = `<p class="prose-p">${
+          state.ignoredIds["slop"]
+            ? slopInner
+            : `<span class="dec-ai-slop" data-issue="slop" title="软门禁提示：命中3处网文高频AI套话，点击查看去AI味洗练Diff">${slopInner}</span>`
+        }</p>`;
+      }
+
+      let diffBoxSlop = "";
+      if (state.activeDiffTarget === "slop" || state.activeDiffTarget === "cmdk") {
+        diffBoxSlop = `
+          <div class="inline-diff-box">
+            <div class="diff-header">
+              <span><strong>Cmd+K 去 AI 味洗练 Diff</strong>（剔除“空气凝固 / 嘴角弧度 / 不易察觉”三大重灾套话，转为动作白描）</span>
+              <span>Writer: DeepSeek-R1</span>
+            </div>
+            <div>
+              <span class="diff-del">空气仿佛在这一刻彻底凝固了，陆沉嘴角勾起一抹冰冷的弧度，眼中闪过一丝不易察觉的寒芒。</span>
+              <span class="diff-ins">茶寮内一时只剩炭火毕剥声。陆沉没有追问，只将茶盏往老崔面前又推近半寸，指腹摩挲着断口处的「丙字」刻痕。</span>
+            </div>
+            <div class="diff-btn-row">
+              <button class="btn-reject" data-diff-cancel type="button">保留原句</button>
+              <button class="btn-accept" data-diff-accept="slop" type="button">采纳白描改写</button>
+            </div>
+          </div>
+        `;
+      }
+
+      // Paragraph 4 (Streamed tail)
+      let p4 = "";
+      if (state.streamedTailAdded) {
+        p4 = `<p class="prose-p" id="streamedPara">老崔指尖刚触到青铜断口，脸色骤变，正欲压低嗓音开口，窗外风雪深处忽然传来“笃——笃、笃”三声急促梆响。茶寮后堂的油灯应声而灭。</p>`;
+      }
+
+      body.innerHTML = p1 + p2 + diffBoxEye + p3 + diffBoxSlop + p4;
+
+      bindCanvasEvents();
+      updateIssueCounters();
+    }
+
+    function bindEntityHover() {
+      const tooltip = document.getElementById("entityTooltip");
+      document.querySelectorAll(".dec-entity").forEach(el => {
+        el.addEventListener("mouseenter", (e) => {
+          const id = el.getAttribute("data-entity");
+          const entry = CODEX_DB.find(c => c.id === id);
+          if (!entry) return;
+          const snap = getFoldedProgression(entry, state.maxSealedChapter);
+          tooltip.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+              <strong style="font-size:13px;">${entry.name}</strong>
+              <span style="font-size:10.5px;color:var(--accent);font-weight:600;">${snap.label}</span>
+            </div>
+            <div style="font-size:12px;color:var(--text-secondary);line-height:1.5;">${snap.text}</div>
+          `;
+          const rect = el.getBoundingClientRect();
+          tooltip.style.left = Math.min(rect.left, window.innerWidth - 290) + "px";
+          tooltip.style.top = (rect.bottom + 8) + "px";
+          tooltip.classList.add("visible");
+        });
+        el.addEventListener("mouseleave", () => {
+          tooltip.classList.remove("visible");
+        });
+      });
+    }
+
+    function bindCanvasEvents() {
+      bindEntityHover();
+
+      document.querySelectorAll(".dec-hard-err").forEach(el => {
+        el.addEventListener("click", () => {
+          state.activeDiffTarget = "eye";
+          state.activeTab = "gates";
+          syncTabs();
+          renderCanvas();
+          renderRightPane();
+        });
+      });
+
+      document.querySelectorAll(".dec-ai-slop").forEach(el => {
+        el.addEventListener("click", () => {
+          state.activeDiffTarget = "slop";
+          state.activeTab = "gates";
+          syncTabs();
+          renderCanvas();
+          renderRightPane();
+        });
+      });
+
+      document.querySelectorAll("[data-diff-cancel]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.activeDiffTarget = null;
+          renderCanvas();
+        });
+      });
+
+      document.querySelectorAll("[data-diff-accept]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const kind = btn.getAttribute("data-diff-accept");
+          if (kind === "eye_and_token") {
+            state.fixEyeApplied = true;
+            state.fixTokenApplied = true;
+            showToast("已采纳词级修复：消除 2 处跨章节事实吃书冲突，已存入 scene_revisions 快照");
+          } else if (kind === "slop") {
+            state.fixSlopApplied = true;
+            showToast("已替换为动作白描，AI 套话密度降至安全线以下");
+          }
+          state.activeDiffTarget = null;
+          renderCanvas();
+          renderRightPane();
+        });
+      });
+    }
+
+    function getActiveCounts() {
+      let hard = 0;
+      if (!state.fixEyeApplied && !state.ignoredIds["eye"]) hard++;
+      if (!state.fixTokenApplied && !state.ignoredIds["token"]) hard++;
+      let soft = 0;
+      if (!state.fixSlopApplied && !state.ignoredIds["slop"]) soft++;
+      return { hard, soft, total: hard + soft };
+    }
+
+    function updateIssueCounters() {
+      const { hard, soft, total } = getActiveCounts();
+      document.getElementById("errCountTop").textContent = `${hard} 处事实冲突`;
+      document.getElementById("warnCountTop").textContent = `${soft} 处 AI 腔套话`;
+      const badge = document.getElementById("gateBadgeCount");
+      badge.textContent = total;
+      badge.style.background = total === 0 ? "var(--ok-bg)" : "var(--err-bg)";
+      badge.style.color = total === 0 ? "var(--ok-text)" : "var(--err-text)";
+    }
+
+    // --- Render Right Pane Tabs ---
+    function renderRightPane() {
+      const container = document.getElementById("rightPaneContent");
+      const { hard, soft, total } = getActiveCounts();
+
+      if (state.activeTab === "gates") {
+        let itemsHtml = "";
+
+        if (total === 0) {
+          itemsHtml += `
+            <div class="gate-item gate-ok">
+              <strong>双门禁全绿通过</strong>
+              <div style="margin-top:4px;font-size:12px;">跨章节事实一致性与平台防低质 AI 水文指标均已达标，可随时进入「封章回写」。</div>
+            </div>
+          `;
+        }
+
+        if (!state.fixEyeApplied && !state.ignoredIds["eye"]) {
+          itemsHtml += `
+            <div class="gate-item gate-hard">
+              <div class="gate-tag"><span>硬门禁 · 角色生理设定冲突</span><span>Ch.1 -> Ch.42</span></div>
+              <div>正文写老崔“两只眼睛透出精光”，但 <strong>Ch.1 设定其左眼已彻底失明</strong>。</div>
+              <div class="gate-actions">
+                <button class="gate-act-btn" data-trigger-diff="eye" type="button">定位并词级修复</button>
+                <button class="gate-act-btn" data-ignore="eye" type="button">忽略 / 刻意留疑</button>
+              </div>
+            </div>
+          `;
+        }
+
+        if (!state.fixTokenApplied && !state.ignoredIds["token"]) {
+          itemsHtml += `
+            <div class="gate-item gate-hard">
+              <div class="gate-tag"><span>硬门禁 · 道具损毁状态吃书</span><span>Ch.12 -> Ch.42</span></div>
+              <div>正文写“完整无缺的青铜鱼符”，但 <strong>Ch.12 断剑崖激战后左半枚已崩裂遗失</strong>。</div>
+              <div class="gate-actions">
+                <button class="gate-act-btn" data-trigger-diff="eye" type="button">定位并词级修复</button>
+                <button class="gate-act-btn" data-ignore="token" type="button">忽略</button>
+              </div>
+            </div>
+          `;
+        }
+
+        if (!state.fixSlopApplied && !state.ignoredIds["slop"]) {
+          itemsHtml += `
+            <div class="gate-item gate-soft">
+              <div class="gate-tag"><span>软门禁 · 平台防 AI 水文风控</span><span>命中 3 处套话</span></div>
+              <div>检测到高频 AI 破绽句式：“空气仿佛凝固”、“嘴角勾起一抹弧度”、“不易察觉的寒芒”（易触发平台低质水文限流）。</div>
+              <div class="gate-actions">
+                <button class="gate-act-btn" data-trigger-diff="slop" type="button">一键白描洗练 Diff</button>
+                <button class="gate-act-btn" data-ignore="slop" type="button">保留原句</button>
+              </div>
+            </div>
+          `;
+        }
+
+        container.innerHTML = `
+          <div class="model-route-pill">
+            <span>Writer 主力: Claude-Sonnet / DeepSeek-R1</span>
+            <span>Auditor 审校: DeepSeek-V3 + 本地规则引擎 (0.4ms)</span>
+          </div>
+          <div class="info-card">
+            <div class="info-card-title">
+              <span>实时审校清单</span>
+              <span style="font-size:11.5px;color:var(--text-muted);">${hard} 硬冲突 · ${soft} 软提示</span>
+            </div>
+            ${itemsHtml}
+          </div>
+          <div class="info-card">
+            <div class="info-card-title"><span>连载节奏与钩子诊断</span><span style="color:var(--ok-text);">优</span></div>
+            <div style="font-size:12px;color:var(--text-secondary);line-height:1.55;">
+              对话与动作描写占比 <strong>68%</strong>（无大段空洞设定堆砌）；章末以“窗外三声急梆 + 油灯骤灭”收尾，追读钩子明确。
+            </div>
+          </div>
+        `;
+
+        container.querySelectorAll("[data-trigger-diff]").forEach(btn => {
+          btn.addEventListener("click", () => {
+            state.activeDiffTarget = btn.getAttribute("data-trigger-diff");
+            renderCanvas();
+          });
+        });
+        container.querySelectorAll("[data-ignore]").forEach(btn => {
+          btn.addEventListener("click", () => {
+            const id = btn.getAttribute("data-ignore");
+            state.ignoredIds[id] = true;
+            showToast("已标记为作者刻意安排，门禁不再拦截此项");
+            renderCanvas();
+            renderRightPane();
+          });
+        });
+        return;
+      }
+
+      if (state.activeTab === "context") {
+        container.innerHTML = `
+          <div class="info-card">
+            <div class="info-card-title">
+              <span>确定性上下文预算账单</span>
+              <span class="budget-tokens">2,080 / 4,000 tok</span>
+            </div>
+            <p style="font-size:12px;color:var(--text-muted);margin-bottom:10px;">
+              拒绝通用 Agent 黑箱乱调工具烧钱——每次生成前由 Rust 按优先级确定性裁剪装填：
+            </p>
+            <div class="budget-row"><span>1. 世界底层铁律 (pinned_always)</span><span class="budget-tokens">280 tok</span></div>
+            <div class="budget-row"><span>2. 命中实体 Ch.41 时间轴快照 (3项)</span><span class="budget-tokens">610 tok</span></div>
+            <div class="budget-row"><span>3. 关联待推进伏笔 (Ch.7 镇北暗桩)</span><span class="budget-tokens">190 tok</span></div>
+            <div class="budget-row"><span>4. Ch.41 结尾 600 字文风衔接锚点</span><span class="budget-tokens">640 tok</span></div>
+            <div class="budget-row"><span>5. SQLite FTS5 召回原句 (断剑崖鱼符)</span><span class="budget-tokens">360 tok</span></div>
+          </div>
+          <div class="info-card">
+            <div class="info-card-title"><span>逾期未动静伏笔温和提醒</span></div>
+            <div style="font-size:12px;color:var(--text-secondary);line-height:1.55;">
+              <strong>[Ch.15 埋设] 沈老临终提及的“漕帮鬼市账册”</strong>：预期 Ch.40 前推进，已逾期 2 章未提及（仅供构思参考，不强制插入）。
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      if (state.activeTab === "seal") {
+        container.innerHTML = `
+          <div class="info-card">
+            <div class="info-card-title">
+              <span>封章状态变更补丁（异步抽取）</span>
+              <span style="font-size:11px;color:var(--accent);">Auditor 提炼</span>
+            </div>
+            <p style="font-size:12px;color:var(--text-muted);margin-bottom:8px;">
+              写正文时不强迫主力模型吐 JSON（保护文笔）；定稿时由轻量模型提炼变更，<strong>你打勾确认后</strong>才写入第 42 章时间轴：
+            </p>
+            <label class="patch-item">
+              <input type="checkbox" checked id="chkPatchYufu" />
+              <div>
+                <strong>[道具演进] 青铜鱼符 (Ch.42 生效)</strong>
+                <div style="color:var(--text-secondary);font-size:12px;">右半枚残片暂交望江茶寮崔掌柜核验「丙字」暗记。</div>
+              </div>
+            </label>
+            <label class="patch-item">
+              <input type="checkbox" checked />
+              <div>
+                <strong>[伏笔推进] Ch.7 镇北军暗桩之谜</strong>
+                <div style="color:var(--text-secondary);font-size:12px;">状态由「已埋设」更新为「推进中（茶寮接头成功）」。</div>
+              </div>
+            </label>
+            <label class="patch-item">
+              <input type="checkbox" checked />
+              <div>
+                <strong>[新埋伏笔] 风雪夜三声急梆灭灯</strong>
+                <div style="color:var(--text-secondary);font-size:12px;">登记为新悬念钩子（预期回收窗口：Ch.43 ~ Ch.45）。</div>
+              </div>
+            </label>
+            <button class="btn-primary" id="btnSealConfirm" style="width:100%;justify-content:center;margin-top:12px;padding:9px;" type="button">
+              ${state.chapter42Sealed ? "第 42 章已封章入库（点击可重新同步）" : "确认封章 · 写入时间轴并导出 ch-042.md"}
+            </button>
+          </div>
+        `;
+
+        document.getElementById("btnSealConfirm").addEventListener("click", () => {
+          const patchYufu = document.getElementById("chkPatchYufu").checked;
+          if (patchYufu) {
+            const yufu = CODEX_DB.find(c => c.id === "yufu");
+            const existing = yufu.progressions.find(p => p.ch === 42);
+            const newSnap = {
+              ch: 42,
+              label: "Ch.42 茶寮接头后 (新封章)",
+              text: "右半枚残片已暂交望江茶寮崔掌柜核验「丙字」暗记，暂不在陆沉怀中。"
+            };
+            if (!existing) yufu.progressions.push(newSnap);
+          }
+          state.chapter42Sealed = true;
+          state.maxSealedChapter = 42;
+          state.sliderChapter = 42;
+          document.getElementById("timelineSlider").value = 42;
+          document.getElementById("maxTickLabel").textContent = "Ch.42 已封章";
+          document.getElementById("ch42Lamp").className = "status-lamp lamp-sealed";
+          document.getElementById("syncHashBadge").textContent = "book.zhibi.db · blake3:e91c4b (已镜像 ch-042.md)";
+          renderCodex();
+          renderRightPane();
+          showToast("第 42 章已封章！注意看左栏 Codex：青铜鱼符已自动演进至 Ch.42 最新状态");
+        });
+      }
+    }
+
+    function syncTabs() {
+      document.querySelectorAll(".tab-btn").forEach(btn => {
+        btn.classList.toggle("active", btn.getAttribute("data-tab") === state.activeTab);
+      });
+    }
+
+    // --- Wire Global Controls ---
+    document.getElementById("beatsInput").addEventListener("input", () => {
+      scanBeats();
+      renderCodex();
+    });
+
+    document.getElementById("timelineSlider").addEventListener("input", (e) => {
+      state.sliderChapter = Number(e.target.value);
+      renderCodex();
+    });
+
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        state.activeTab = btn.getAttribute("data-tab");
+        syncTabs();
+        renderRightPane();
+      });
+    });
+
+    document.querySelectorAll(".chapter-item").forEach(item => {
+      item.addEventListener("click", () => {
+        document.querySelectorAll(".chapter-item").forEach(i => i.classList.remove("active"));
+        item.classList.add("active");
+        state.currentChapter = Number(item.getAttribute("data-ch"));
+        renderCanvas();
+      });
+    });
+
+    document.getElementById("btnThemeToggle").addEventListener("click", () => {
+      const root = document.documentElement;
+      const next = root.getAttribute("data-theme") === "paper" ? "ink" : "paper";
+      root.setAttribute("data-theme", next);
+      document.getElementById("themeLabel").textContent = next === "paper" ? "松烟暗夜" : "宣纸暖白";
+    });
+
+    document.getElementById("btnFocusMode").addEventListener("click", (e) => {
+      state.focusMode = !state.focusMode;
+      document.getElementById("workbench").classList.toggle("focus-mode", state.focusMode);
+      e.currentTarget.classList.toggle("active", state.focusMode);
+    });
+
+    document.getElementById("btnFontSerif").addEventListener("click", (e) => {
+      state.serif = !state.serif;
+      document.getElementById("manuscriptSheet").classList.toggle("serif-font", state.serif);
+      e.currentTarget.classList.toggle("active", state.serif);
+    });
+
+    document.getElementById("btnIndentMode").addEventListener("click", (e) => {
+      state.indent = !state.indent;
+      document.getElementById("manuscriptSheet").classList.toggle("indent-mode", state.indent);
+      e.currentTarget.classList.toggle("active", state.indent);
+    });
+
+    document.getElementById("btnCmdKDemo").addEventListener("click", () => {
+      state.currentChapter = 42;
+      state.fixSlopApplied = false;
+      state.activeDiffTarget = "cmdk";
+      renderCanvas();
+      showToast("已唤起 Cmd+K 原位词级 Diff 预览");
+    });
+
+    document.getElementById("btnStreamDraft").addEventListener("click", () => {
+      if (state.currentChapter !== 42) {
+        state.currentChapter = 42;
+        document.querySelectorAll(".chapter-item").forEach(i => {
+          i.classList.toggle("active", i.getAttribute("data-ch") === "42");
+        });
+      }
+      state.streamedTailAdded = false;
+      renderCanvas();
+
+      const fullText = "老崔指尖刚触到青铜断口，脸色骤变，正欲压低嗓音开口，窗外风雪深处忽然传来“笃——笃、笃”三声急促梆响。茶寮后堂的油灯应声而灭。";
+      const p = document.createElement("p");
+      p.className = "prose-p";
+      document.getElementById("proseBody").appendChild(p);
+
+      let idx = 0;
+      const btnText = document.getElementById("btnStreamText");
+      btnText.textContent = "流式生成中...";
+      clearInterval(window.__streamTimer);
+      window.__streamTimer = setInterval(() => {
+        idx += 3;
+        p.textContent = fullText.slice(0, idx);
+        if (idx >= fullText.length) {
+          clearInterval(window.__streamTimer);
+          state.streamedTailAdded = true;
+          btnText.textContent = "重新演练节拍流式续写";
+          state.dailyWords = 4392;
+          document.getElementById("dailyWordsText").textContent = `${state.dailyWords.toLocaleString()} / 6,000`;
+          document.getElementById("dailyQuotaFill").style.width = "74%";
+          document.getElementById("ch42Meta").innerHTML = `2,532字 <span class="status-lamp ${state.chapter42Sealed ? "lamp-sealed" : "lamp-draft"}" id="ch42Lamp"></span>`;
+          showToast("节拍尾段流式续写完成：已自动埋入「三声急梆」章末悬念钩子");
+        }
+      }, 28);
+    });
+
+    // Keyboard shortcuts for Diff accept/cancel
+    document.addEventListener("keydown", (e) => {
+      if (!state.activeDiffTarget) return;
+      if (e.key === "Escape") {
+        state.activeDiffTarget = null;
+        renderCanvas();
+      } else if (e.key === "Tab") {
+        e.preventDefault();
+        const acceptBtn = document.querySelector("[data-diff-accept]");
+        if (acceptBtn) acceptBtn.click();
+      }
+    });
+
+    // Modal controls
+    const modal = document.getElementById("importModal");
+    document.getElementById("btnImportModal").addEventListener("click", () => modal.classList.add("open"));
+    document.getElementById("btnCloseModal").addEventListener("click", () => modal.classList.remove("open"));
+    document.getElementById("btnCancelModal").addEventListener("click", () => modal.classList.remove("open"));
+    document.getElementById("btnConfirmImportDemo").addEventListener("click", () => {
+      modal.classList.remove("open");
+      showToast("逆向建档演示：已将前 41 章角色、道具与伏笔同步至左栏时间轴 Codex");
+    });
+
+    // Initial boot
+    scanBeats();
+    renderCodex();
+    renderCanvas();
+    renderRightPane();
+  </script>
+</body>
+</html>

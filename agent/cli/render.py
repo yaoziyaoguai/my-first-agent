@@ -12,6 +12,8 @@ from agent.runtime.contracts import (
     GOAL_TARGET_AUTHORIZATION_EXPIRY_MINUTES,
     GOAL_TARGET_AUTHORIZATION_MAX_USES,
     TERMINAL_GOAL_STATUSES,
+    WORKSPACE_SESSION_MAX_USES,
+    WORKSPACE_SESSION_TTL_SECONDS,
     ActiveRunStatus,
     ApprovalRequest,
     ConversationState,
@@ -33,6 +35,7 @@ from agent.runtime.provider_consent import (
     grant_structure_drifted,
     workspace_consent_scope_label,
     workspace_read_classes_covered,
+    workspace_session_consent_eligible,
 )
 from agent.runtime.views import (
     SourceView,
@@ -683,9 +686,16 @@ class TerminalRenderer:
                 "verified workspace reads under an active task; those are "
                 "approved for this send only"
             )
+        w_offered = workspace_session_consent_eligible(request)
+        if w_offered:
+            lines.append(
+                "  w  Trust this workspace session (routine + verified workspace reads "
+                f"+ approved command output) — up to {WORKSPACE_SESSION_MAX_USES} "
+                f"model sends, expires in {WORKSPACE_SESSION_TTL_SECONDS // 60} minutes"
+            )
         lines.append("  n  Do not send")
         lines.append("Enter: do not send")
-        if request.grant_eligible or r_offered:
+        if request.grant_eligible or r_offered or w_offered:
             # 对抗验证（2026-10-25）：r 许可与 s 一样捆绑全 routine 类别
             # （r ⊃ s，2026-10-24 item 1 裁决语义）。选项句与选择时点都必须
             # 明示这一捆绑，否则"只批读"的用户以为 routine 发送仍会逐次问。
@@ -775,6 +785,10 @@ class TerminalRenderer:
             "read+command+routine": (
                 "routine conversation data, verified workspace reads, and "
                 "approved command output"
+            ),
+            "workspace-session": (
+                "routine conversation data, verified workspace reads, and "
+                "approved command output (workspace session)"
             ),
         }.get(workspace_consent_scope_label(grant.profile), "routine conversation data")
         self._write(

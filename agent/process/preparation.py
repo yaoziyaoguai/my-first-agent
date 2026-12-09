@@ -121,6 +121,22 @@ class SessionPathAdmissions:
         )
 
 
+def auto_admit_workspace_venvs(
+    admissions: SessionPathAdmissions,
+    candidates: tuple[str, ...] = (".venv/bin", "venv/bin"),
+) -> tuple[str, ...]:
+    """自动发现并准入 workspace 内 canonical 虚拟环境的 bin 目录（符号链接越界则跳过）。"""
+
+    admitted_rel: list[str] = []
+    for candidate in candidates:
+        try:
+            admissions.admit(candidate)
+        except ValueError:
+            continue
+        admitted_rel.append(candidate)
+    return tuple(admitted_rel)
+
+
 def parse_process_arguments(arguments: dict) -> tuple[str, list[str], str, str]:
     executable = arguments.get("executable")
     argv = arguments.get("argv") or []

@@ -222,6 +222,8 @@ def build_sandbox_resources(
     *,
     host_home,
     confiner=None,
+    path_admissions=None,
+    auto_allow_readonly: bool = False,
 ):  # noqa: ANN001, ANN202
     """native sandbox 的静态组合：自动 qualification + sandbox_exec 与 shell_exec。
 
@@ -270,6 +272,8 @@ def build_sandbox_resources(
         captured_path=captured_path,
         confiner=resolved_confiner,
         private_roots=private_roots,
+        path_admissions=path_admissions,
+        seatbelt_ready=bool(report.available and auto_allow_readonly),
     )
     shell_registration = build_shell_exec_registration(
         workspace=workspace,
@@ -279,6 +283,7 @@ def build_sandbox_resources(
         captured_path=captured_path,
         confiner=resolved_confiner,
         private_roots=private_roots,
+        path_admissions=path_admissions,
     )
     if report.reason_code == "unsupported_platform":
         readiness = SandboxReadiness.UNSUPPORTED
@@ -487,6 +492,8 @@ def build_composition(
     provider_descriptor: ProviderDescriptor | None = None,
     control_inbox: ControlInbox | None = None,
     strict_control_schema: bool = False,
+    open_discovery: bool = False,
+    readonly_sandbox_enabled: bool | None = None,
     workspace_binding: ConversationWorkspaceBindingV1 | None = None,
     sandbox_receipt_book=None,
     browser_takeover_complete: Callable[[object], int] | None = None,
@@ -529,6 +536,18 @@ def build_composition(
             ],
         }
     )
+    resolved_readonly_sandbox = (
+        readonly_sandbox_enabled
+        if readonly_sandbox_enabled is not None
+        else (
+            open_discovery
+            and any(
+                reg.spec.name == "sandbox_exec"
+                and bool(getattr(reg.policy, "seatbelt_ready", False))
+                for reg in tool_registrations
+            )
+        )
+    )
     context_manager = KernelContextManager(
         system_policy=system_policy,
         limits=context_limits,
@@ -537,6 +556,8 @@ def build_composition(
         context_scope_digest=context_scope_digest,
         authority_snapshot=authority_snapshot,
         strict_control_schema=strict_control_schema,
+        open_discovery=open_discovery,
+        readonly_sandbox_enabled=resolved_readonly_sandbox,
     )
     runtime = AgentRuntime(
         provider=provider,

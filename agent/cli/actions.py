@@ -22,6 +22,7 @@ from agent.runtime.contracts import (
     GoalStatus,
     GrantProviderConsent,
     GrantProviderWorkspaceReadConsent,
+    GrantProviderWorkspaceSessionConsent,
     PauseGoal,
     ProviderDisclosureRequestV2,
     RecoverUnknownObservation,
@@ -35,7 +36,10 @@ from agent.runtime.contracts import (
     RevokeProviderConsent,
     SubmitMessage,
 )
-from agent.runtime.provider_consent import workspace_read_classes_covered
+from agent.runtime.provider_consent import (
+    workspace_read_classes_covered,
+    workspace_session_consent_eligible,
+)
 from agent.tools.path_safety import ProjectPathAdmissions, WorkspaceSecurityError
 
 # /new(r19 小步 2)请求装配层重建 conversation 的 REPL 退出码。
@@ -188,6 +192,31 @@ def build_grant_provider_workspace_read_consent(
     if state.provider_disclosure_receipt is not None:
         raise ValueError("The pending disclosure was already acknowledged.")
     return GrantProviderWorkspaceReadConsent(
+        conversation_id=state.conversation_id,
+        action_seq=state.next_action_seq,
+        expected_revision=state.revision,
+        request_digest=request.request_digest,
+        scope_digest=request.scope_digest,
+    )
+
+
+def build_grant_provider_workspace_session_consent(
+    state: ConversationState,
+) -> GrantProviderWorkspaceSessionConsent:
+    """把当前 v2 request 铸成覆盖本工作区会话的范围许可；reducer 独立重验。"""
+
+    request = state.provider_disclosure_request
+    if not isinstance(request, ProviderDisclosureRequestV2):
+        raise ValueError("The pending disclosure has no workspace-session trust option.")
+    if not workspace_session_consent_eligible(request):
+        raise ValueError(
+            "A workspace-session trust grant is unavailable for this request because "
+            "it is not bound to a workspace or includes unverified external sources; "
+            "answer y to approve this pending content once."
+        )
+    if state.provider_disclosure_receipt is not None:
+        raise ValueError("The pending disclosure was already acknowledged.")
+    return GrantProviderWorkspaceSessionConsent(
         conversation_id=state.conversation_id,
         action_seq=state.next_action_seq,
         expected_revision=state.revision,

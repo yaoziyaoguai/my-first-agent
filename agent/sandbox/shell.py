@@ -16,13 +16,14 @@ import json
 from pathlib import Path
 
 from agent.process.contracts import ResourceProfile, ResourceProfileV1
-from agent.process.preparation import prepare_process
+from agent.process.preparation import SessionPathAdmissions, prepare_process
 from agent.runtime.contracts import (
     ApprovalPolicy,
     EgressClass,
     ExecutionAuthorityClass,
     KnownNotExecuted,
     OutputPolicy,
+    ResultSourceKind,
     SideEffectClass,
     ToolRisk,
     ToolSpec,
@@ -175,6 +176,7 @@ def build_shell_exec_registration(
     confiner,
     private_roots: tuple = (),
     runner=None,
+    path_admissions: SessionPathAdmissions | None = None,
 ):  # noqa: ANN001, ANN202
     """构造 governed shell registration；不持有 Runtime state/checkpoint。"""
 
@@ -191,6 +193,12 @@ def build_shell_exec_registration(
         confiner=confiner, runner=runner,
     )
 
+    def _effective_path() -> str:
+        base = str(captured_path)
+        if path_admissions is None:
+            return base
+        return path_admissions.effective_captured_path(base)
+
     def _admit(arguments: dict):  # noqa: ANN202
         command, mode, timeout = _parse_shell_arguments(arguments)
         # timeout 选最小足够 closed 档位；wall deadline 由 execute 精确覆盖。
@@ -201,7 +209,7 @@ def build_shell_exec_registration(
             {"executable": SHELL_PATH, "argv": ["-c", command],
              "cwd": ".", "profile": resource.profile.value},
             workspace=roots["workspace"],
-            captured_path=str(captured_path),
+            captured_path=_effective_path(),
             boundary=boundary,
         )
         if isinstance(prepared, KnownNotExecuted):
@@ -239,6 +247,8 @@ def build_shell_exec_registration(
             ),
             "trust_notice_id": SHELL_TRUST_NOTICE_ID,
             "trust_notice_digest": _TRUST_NOTICE_DIGEST,
+            "consent_target": f"{SHELL_PATH} -c ({policy.mode.value})",
+            "target_digest": prepared.command.command_fingerprint,
         }
 
     def execute(intent):  # noqa: ANN001, ANN202
@@ -266,4 +276,5 @@ def build_shell_exec_registration(
         spec=shell_exec_tool_spec(),
         func=execute,
         prepare_binding=prepare_binding,
+        result_source_kind=ResultSourceKind.WORKSPACE_COMMAND,
     )
